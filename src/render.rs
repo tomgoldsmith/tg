@@ -73,6 +73,25 @@ pub fn task_table(tasks: &[&Task]) -> String {
     )
 }
 
+pub fn blocked_table(blocked: &[(&Task, Vec<&Task>)]) -> String {
+    let rows: Vec<Vec<String>> = blocked
+        .iter()
+        .map(|(task, waiting)| {
+            let waiting: Vec<String> = waiting
+                .iter()
+                .map(|d| format!("{} ({})", d.id, d.state))
+                .collect();
+            vec![
+                task.id.clone(),
+                task.state.to_string(),
+                truncate(&task.title, TITLE_WIDTH),
+                waiting.join(", "),
+            ]
+        })
+        .collect();
+    table(&["ID", "STATE", "TITLE", "WAITING ON"], &rows)
+}
+
 pub fn task_detail(graph: &Graph, task: &Task) -> String {
     let mut out = format!("{}  {}\n", task.id, task.title);
     let mut field = |label: &str, value: Option<String>| {

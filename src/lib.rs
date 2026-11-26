@@ -1,13 +1,14 @@
 pub mod cli;
 pub mod model;
+pub mod ops;
 mod render;
 pub mod store;
 
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use cli::{Cli, Command};
-use model::{Graph, Task, validate_name};
+use cli::{Changes, Cli, Command, DepAction, Field, GraphFormat};
+use model::{Graph, Note, Task, validate_name};
 use store::Store;
 
 /// What a command prints: `json` under `--json`, `human` otherwise.
@@ -33,6 +34,70 @@ fn task_json(graph: &Graph, task: &Task) -> Value {
     let mut value = to_json(task);
     value["dependents"] = json!(graph.dependents(&task.id));
     value
+}
+
+fn apply_changes(task: &mut Task, changes: Changes) -> Result<()> {
+    let Changes {
+        state,
+        title,
+        repo,
+        branch,
+        worktree,
+        head,
+        pr,
+        owner,
+        clear,
+    } = changes;
+    let sets = |field: Field| match field {
+        Field::Repo => repo.is_some(),
+        Field::Branch => branch.is_some(),
+        Field::Worktree => worktree.is_some(),
+        Field::Head => head.is_some(),
+        Field::Pr => pr.is_some(),
+        Field::Owner => owner.is_some(),
+    };
+    if let Some(field) = clear.iter().find(|f| sets(**f)) {
+        bail!("--{0} and --clear {0} both given: pick one", field.as_str());
+    }
+    let optional_fields = [
+        Field::Repo,
+        Field::Branch,
+        Field::Worktree,
+        Field::Head,
+        Field::Pr,
+        Field::Owner,
+    ];
+    let sets_nothing = state.is_none()
+        && title.is_none()
+        && clear.is_empty()
+        && !optional_fields.into_iter().any(sets);
+    if sets_nothing {
+        bail!("nothing to change: pass a field such as --state, or --clear <field>");
+    }
+    if let Some(state) = state {
+        task.state = state;
+    }
+    if let Some(title) = title {
+        task.title = title;
+    }
+    task.repo = repo.or(task.repo.take());
+    task.branch = branch.or(task.branch.take());
+    task.worktree = worktree.or(task.worktree.take());
+    task.head = head.or(task.head.take());
+    task.pr = pr.or(task.pr.take());
+    task.owner = owner.or(task.owner.take());
+    for field in clear {
+        match field {
+            Field::Repo => task.repo = None,
+            Field::Branch => task.branch = None,
+            Field::Worktree => task.worktree = None,
+            Field::Head => task.head = None,
+            Field::Pr => task.pr = None,
+            Field::Owner => task.owner = None,
+        }
+    }
+    task.touch();
+    Ok(())
 }
 
 fn selected_graph(graph: Option<String>) -> Result<String> {
@@ -127,6 +192,120 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
                 task_json(&graph, task),
                 render::task_detail(&graph, task),
             ))
+        }
+        Command::Set { id, changes } => {
+            let task = store.update(name, |graph| {
+                let task = graph.task_mut(&id)?;
+                apply_changes(task, changes)?;
+                Ok(task.clone())
+            })?;
+            Ok(Output::new(to_json(&task), format!("updated {id}")))
+        }
+        Command::Dep {
+            action: DepAction::Add { id, dep },
+        } => {
+            let (task, added) = store.update(name, |graph| {
+                graph.task(&id)?;
+                graph.task(&dep)?;
+                if let Some(path) = ops::cycle_path(graph, &id, &dep) {
+                    bail!(
+                        "cannot make {id} depend on {dep}: it would create the cycle {}",
+                        path.join(" -> ")
+                    );
+                }
+                let task = graph.task_mut(&id)?;
+                let added = !task.deps.contains(&dep);
+                if added {
+                    task.deps.push(dep.clone());
+                    task.deps.sort();
+                    task.touch();
+                }
+                Ok((task.clone(), added))
+            })?;
+            let human = if added {
+                format!("{id} now depends on {dep}")
+            } else {
+                format!("{id} already depends on {dep}")
+            };
+            Ok(Output::new(to_json(&task), human))
+        }
+        Command::Dep {
+            action: DepAction::Rm { id, dep },
+        } => {
+            let task = store.update(name, |graph| {
+                let task = graph.task_mut(&id)?;
+                if !task.deps.contains(&dep) {
+                    bail!("{id} does not depend on {dep}");
+                }
+                task.deps.retain(|d| *d != dep);
+                task.touch();
+                Ok(task.clone())
+            })?;
+            Ok(Output::new(
+                to_json(&task),
+                format!("{id} no longer depends on {dep}"),
+            ))
+        }
+        Command::Rm { id, force } => {
+            let (task, unlinked) = store.update(name, |graph| ops::remove(graph, &id, force))?;
+            let human = if unlinked.is_empty() {
+                format!("removed {id}")
+            } else {
+                format!("removed {id} and its edges from {}", unlinked.join(", "))
+            };
+            Ok(Output::new(
+                json!({ "removed": to_json(&task), "unlinked": unlinked }),
+                human,
+            ))
+        }
+        Command::Note { id, text, by } => {
+            let task = store.update(name, |graph| {
+                let task = graph.task_mut(&id)?;
+                task.notes.push(Note {
+                    at: model::now(),
+                    by,
+                    text,
+                });
+                task.touch();
+                Ok(task.clone())
+            })?;
+            Ok(Output::new(to_json(&task), format!("noted on {id}")))
+        }
+        Command::Ready => {
+            let graph = store.read(name)?;
+            let tasks = ops::ready(&graph);
+            let human = if tasks.is_empty() {
+                "no tasks ready".to_owned()
+            } else {
+                render::task_table(&tasks)
+            };
+            Ok(Output::new(to_json(&tasks), human))
+        }
+        Command::Blocked => {
+            let graph = store.read(name)?;
+            let blocked = ops::blocked(&graph);
+            let json: Vec<Value> = blocked
+                .iter()
+                .map(|(task, waiting)| {
+                    let mut value = to_json(task);
+                    value["waiting_on"] = json!(waiting.iter().map(|d| &d.id).collect::<Vec<_>>());
+                    value
+                })
+                .collect();
+            let human = if blocked.is_empty() {
+                "no tasks blocked".to_owned()
+            } else {
+                render::blocked_table(&blocked)
+            };
+            Ok(Output::new(json!(json), human))
+        }
+        Command::Graph { format } => {
+            let graph = store.read(name)?;
+            let (label, text) = match format {
+                GraphFormat::Mermaid => ("mermaid", ops::mermaid(&graph)),
+                GraphFormat::Dot => ("dot", ops::dot(&graph)),
+            };
+            Ok(Output::new(json!({ "format": label, "text": text }), text))
         }
     }
 }

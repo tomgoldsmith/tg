@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::model::State;
 
@@ -54,4 +54,105 @@ pub enum Command {
 
     /// Everything about one task, including the tasks that depend on it
     Show { id: String },
+
+    /// Change a task's fields; only the ones given change
+    Set {
+        id: String,
+        #[command(flatten)]
+        changes: Changes,
+    },
+
+    /// Add or remove a dependency
+    Dep {
+        #[command(subcommand)]
+        action: DepAction,
+    },
+
+    /// Remove a task
+    Rm {
+        id: String,
+        /// Also remove the edges from tasks that depend on it
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Append a note to a task
+    Note {
+        id: String,
+        text: String,
+        #[arg(long)]
+        by: Option<String>,
+    },
+
+    /// Tasks in todo whose deps are all done or dropped
+    Ready,
+
+    /// Unfinished tasks waiting on an unfinished dep
+    Blocked,
+
+    /// Print the graph as Mermaid or Graphviz dot
+    Graph {
+        #[arg(long, value_enum, default_value_t = GraphFormat::Mermaid)]
+        format: GraphFormat,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct Changes {
+    #[arg(long)]
+    pub state: Option<State>,
+    #[arg(long)]
+    pub title: Option<String>,
+    #[arg(long)]
+    pub repo: Option<String>,
+    #[arg(long)]
+    pub branch: Option<String>,
+    #[arg(long)]
+    pub worktree: Option<String>,
+    #[arg(long)]
+    pub head: Option<String>,
+    #[arg(long)]
+    pub pr: Option<u64>,
+    #[arg(long)]
+    pub owner: Option<String>,
+    /// Unset an optional field; repeat for several
+    #[arg(long, value_name = "FIELD")]
+    pub clear: Vec<Field>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DepAction {
+    /// Make ID wait for DEP; refuses a cycle
+    Add { id: String, dep: String },
+    /// Stop ID waiting for DEP
+    Rm { id: String, dep: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Field {
+    Repo,
+    Branch,
+    Worktree,
+    Head,
+    Pr,
+    Owner,
+}
+
+impl Field {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Field::Repo => "repo",
+            Field::Branch => "branch",
+            Field::Worktree => "worktree",
+            Field::Head => "head",
+            Field::Pr => "pr",
+            Field::Owner => "owner",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum GraphFormat {
+    Mermaid,
+    Dot,
 }

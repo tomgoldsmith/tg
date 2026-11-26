@@ -1,0 +1,240 @@
+mod common;
+
+use std::process::Stdio;
+
+use common::Env;
+use predicates::str::contains;
+use serde_json::json;
+
+fn chain(env: &Env) {
+    env.run(&["add", "A", "a"]);
+    env.run(&["add", "B", "b", "--dep", "A"]);
+    env.run(&["add", "C", "c", "--dep", "B"]);
+}
+
+#[test]
+fn dep_add_refuses_a_cycle_and_names_its_path() {
+    let env = Env::new();
+    chain(&env);
+    let before = std::fs::read(env.graph_file()).unwrap();
+    let err = env.fails(&["dep", "add", "A", "C"]);
+    assert!(err.contains("A -> C -> B -> A"), "{err}");
+    assert_eq!(std::fs::read(env.graph_file()).unwrap(), before);
+}
+
+#[test]
+fn dep_add_refuses_a_self_dep() {
+    let env = Env::new();
+    env.run(&["add", "A", "a"]);
+    let err = env.fails(&["dep", "add", "A", "A"]);
+    assert!(err.contains("A -> A"), "{err}");
+    assert_eq!(env.file()["tasks"][0]["deps"], json!([]));
+}
+
+#[test]
+fn dep_add_and_rm_change_the_edge() {
+    let env = Env::new();
+    env.run(&["add", "A", "a"]);
+    env.run(&["add", "B", "b"]);
+    assert_eq!(env.json(&["dep", "add", "B", "A"])["deps"], json!(["A"]));
+    assert_eq!(env.json(&["dep", "add", "B", "A"])["deps"], json!(["A"]));
+    assert!(env.fails(&["dep", "add", "B", "Z"]).contains("no task Z"));
+    assert_eq!(env.json(&["dep", "rm", "B", "A"])["deps"], json!([]));
+    assert!(
+        env.fails(&["dep", "rm", "B", "A"])
+            .contains("does not depend on")
+    );
+}
+
+#[test]
+fn ready_needs_every_dep_done_or_dropped_and_only_lists_todo() {
+    let env = Env::new();
+    env.run(&["add", "done-dep", "x"]);
+    env.run(&["add", "dropped-dep", "x"]);
+    env.run(&["add", "open-dep", "x"]);
+    env.run(&[
+        "add",
+        "waits-on-done",
+        "x",
+        "--dep",
+        "done-dep",
+        "--dep",
+        "dropped-dep",
+    ]);
+    env.run(&[
+        "add",
+        "waits-on-open",
+        "x",
+        "--dep",
+        "done-dep",
+        "--dep",
+        "open-dep",
+    ]);
+    env.run(&["add", "started", "x", "--dep", "done-dep"]);
+    env.run(&["set", "done-dep", "--state", "done"]);
+    env.run(&["set", "dropped-dep", "--state", "dropped"]);
+    env.run(&["set", "started", "--state", "in_progress"]);
+
+    assert_eq!(
+        Env::ids(&env.json(&["ready"])),
+        ["open-dep", "waits-on-done"]
+    );
+}
+
+#[test]
+fn blocked_lists_unfinished_tasks_with_the_deps_holding_them() {
+    let env = Env::new();
+    chain(&env);
+    env.run(&["add", "D", "d", "--dep", "A", "--dep", "C"]);
+    env.run(&["set", "A", "--state", "done"]);
+    env.run(&["add", "E", "e", "--dep", "B"]);
+    env.run(&["set", "E", "--state", "dropped"]);
+
+    let blocked = env.json(&["blocked"]);
+    assert_eq!(Env::ids(&blocked), ["C", "D"]);
+    assert_eq!(blocked[0]["waiting_on"], json!(["B"]));
+    assert_eq!(blocked[1]["waiting_on"], json!(["C"]));
+}
+
+#[test]
+fn rm_refuses_while_tasks_depend_on_it() {
+    let env = Env::new();
+    chain(&env);
+    let err = env.fails(&["rm", "A"]);
+    assert!(
+        err.contains("B depends on it") && err.contains("--force"),
+        "{err}"
+    );
+    assert_eq!(Env::ids(&env.file()["tasks"]), ["A", "B", "C"]);
+}
+
+#[test]
+fn rm_force_removes_the_task_and_the_edges_to_it() {
+    let env = Env::new();
+    chain(&env);
+    let out = env.json(&["rm", "B", "--force"]);
+    assert_eq!(out["removed"]["id"], "B");
+    assert_eq!(out["unlinked"], json!(["C"]));
+    let file = env.file();
+    assert_eq!(Env::ids(&file["tasks"]), ["A", "C"]);
+    assert_eq!(file["tasks"][1]["deps"], json!([]));
+}
+
+#[test]
+fn set_changes_only_the_given_fields_and_clear_unsets_one() {
+    let env = Env::new();
+    env.run(&[
+        "add", "A", "a", "--repo", "web", "--branch", "feat", "--owner", "eng1",
+    ]);
+    let created = env.file()["tasks"][0].clone();
+    let task = env.json(&[
+        "set", "A", "--head", "abc1234", "--pr", "42", "--clear", "owner",
+    ]);
+    assert_eq!(task["head"], "abc1234");
+    assert_eq!(task["pr"], 42);
+    assert_eq!(task["owner"], json!(null));
+    assert_eq!(task["repo"], "web");
+    assert_eq!(task["branch"], "feat");
+    assert_eq!(task["title"], "a");
+    assert_eq!(task["state"], "todo");
+    assert_eq!(task["created_at"], created["created_at"]);
+}
+
+#[test]
+fn set_refuses_nothing_to_change_and_a_set_and_clear_of_one_field() {
+    let env = Env::new();
+    env.run(&["add", "A", "a"]);
+    assert!(env.fails(&["set", "A"]).contains("nothing to change"));
+    assert!(
+        env.fails(&["set", "A", "--repo", "r", "--clear", "repo"])
+            .contains("pick one")
+    );
+}
+
+#[test]
+fn note_appends_in_order() {
+    let env = Env::new();
+    env.run(&["add", "A", "a"]);
+    env.run(&["note", "A", "first", "--by", "em"]);
+    let task = env.json(&["note", "A", "second"]);
+    assert_eq!(task["notes"][0]["text"], "first");
+    assert_eq!(task["notes"][0]["by"], "em");
+    assert_eq!(task["notes"][1]["text"], "second");
+    assert_eq!(task["notes"][1]["by"], json!(null));
+}
+
+#[test]
+fn graph_draws_dep_to_dependent_edges_with_state_labels() {
+    let env = Env::new();
+    chain(&env);
+    env.tg()
+        .args(["graph"])
+        .assert()
+        .success()
+        .stdout(contains("n0[\"A: a [todo]\"]"))
+        .stdout(contains("n0 --> n1"));
+    env.tg()
+        .args(["graph", "--format", "dot"])
+        .assert()
+        .success()
+        .stdout(contains("\"B\" [label=\"B: b [todo]\"];"))
+        .stdout(contains("\"A\" -> \"B\";"));
+}
+
+#[test]
+fn concurrent_sets_and_notes_all_land() {
+    let env = Env::new();
+    for i in 0..10 {
+        env.run(&["add", &format!("T{i}"), "t"]);
+    }
+    env.run(&["add", "N", "notes"]);
+    let spawn = |args: Vec<String>| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_tg"))
+            .env("TG_HOME", env.home.path())
+            .env("TG_GRAPH", "g")
+            .args(args)
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let mut children = Vec::new();
+    for i in 0..10 {
+        children.push(spawn(vec![
+            "set".into(),
+            format!("T{i}"),
+            "--state".into(),
+            "in_progress".into(),
+            "--owner".into(),
+            format!("eng{i}"),
+        ]));
+        children.push(spawn(vec!["note".into(), "N".into(), format!("note {i}")]));
+    }
+    for mut child in children {
+        assert!(child.wait().unwrap().success());
+    }
+
+    let file = env.file();
+    let task = |id: &str| {
+        file["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    for i in 0..10 {
+        let task = task(&format!("T{i}"));
+        assert_eq!(task["state"], "in_progress", "T{i}");
+        assert_eq!(task["owner"], format!("eng{i}"));
+    }
+    let mut notes: Vec<String> = task("N")["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["text"].as_str().unwrap().to_owned())
+        .collect();
+    notes.sort();
+    let expected: Vec<String> = (0..10).map(|i| format!("note {i}")).collect();
+    assert_eq!(notes, expected);
+}
