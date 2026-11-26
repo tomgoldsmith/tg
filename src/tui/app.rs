@@ -2,9 +2,43 @@ use std::collections::BTreeSet;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::model::{Graph, Task};
+use crate::model::{Decision, Graph, State, Task};
 use crate::ops;
 use crate::tui::order;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Tasks,
+    Decisions,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sort {
+    Dependencies,
+    State,
+}
+
+/// Where `s` puts each state, active work first.
+fn state_rank(state: State) -> u8 {
+    match state {
+        State::InProgress => 0,
+        State::Review => 1,
+        State::Blocked => 2,
+        State::Todo => 3,
+        State::Done => 4,
+        State::Dropped => 5,
+    }
+}
+
+/// The states `f` steps through, after "all".
+const FILTER_CYCLE: [State; 6] = [
+    State::Todo,
+    State::InProgress,
+    State::Review,
+    State::Blocked,
+    State::Done,
+    State::Dropped,
+];
 
 /// Everything the viewer shows, apart from the terminal itself.
 pub struct App {
@@ -13,6 +47,14 @@ pub struct App {
     ready: BTreeSet<String>,
     selected: Option<String>,
     selected_row: usize,
+    decision_row: usize,
+    pub tab: Tab,
+    pub sort: Sort,
+    pub state_filter: Option<State>,
+    pub ready_only: bool,
+    pub text_filter: String,
+    pub typing_filter: bool,
+    pub show_help: bool,
     pub loaded: String,
     pub error: Option<String>,
 }
@@ -25,6 +67,14 @@ impl App {
             ready: BTreeSet::new(),
             selected: None,
             selected_row: 0,
+            decision_row: 0,
+            tab: Tab::Tasks,
+            sort: Sort::Dependencies,
+            state_filter: None,
+            ready_only: false,
+            text_filter: String::new(),
+            typing_filter: false,
+            show_help: false,
             loaded: format!("loaded {clock}"),
             error: None,
         };
@@ -66,10 +116,53 @@ impl App {
 
     /// The tasks the list shows, in the order it shows them.
     pub fn visible(&self) -> Vec<&Task> {
-        self.order
+        let needle = self.text_filter.to_lowercase();
+        let mut tasks: Vec<&Task> = self
+            .order
             .iter()
             .filter_map(|id| self.graph.find(id))
-            .collect()
+            .filter(|t| self.state_filter.is_none_or(|s| t.state == s))
+            .filter(|t| !self.ready_only || self.is_ready(&t.id))
+            .filter(|t| {
+                needle.is_empty()
+                    || t.id.to_lowercase().contains(&needle)
+                    || t.title.to_lowercase().contains(&needle)
+            })
+            .collect();
+        if self.sort == Sort::State {
+            tasks.sort_by_key(|t| state_rank(t.state));
+        }
+        tasks
+    }
+
+    pub fn decisions(&self) -> &[Decision] {
+        &self.graph.decisions
+    }
+
+    pub fn selected_decision_index(&self) -> Option<usize> {
+        let count = self.decisions().len();
+        (count > 0).then(|| self.decision_row.min(count - 1))
+    }
+
+    pub fn selected_decision(&self) -> Option<&Decision> {
+        self.decisions().get(self.selected_decision_index()?)
+    }
+
+    fn move_decision_by(&mut self, delta: isize) {
+        if let Some(current) = self.selected_decision_index() {
+            let last = self.decisions().len() - 1;
+            self.decision_row = current.saturating_add_signed(delta).min(last);
+        }
+    }
+
+    fn cycle_state_filter(&mut self) {
+        self.state_filter = match self.state_filter {
+            None => Some(FILTER_CYCLE[0]),
+            Some(state) => {
+                let at = FILTER_CYCLE.iter().position(|s| *s == state).unwrap_or(0);
+                FILTER_CYCLE.get(at + 1).copied()
+            }
+        };
     }
 
     pub fn selected_index(&self) -> Option<usize> {
@@ -117,14 +210,56 @@ impl App {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             return true;
         }
+        if self.typing_filter {
+            self.on_filter_key(key.code);
+            return false;
+        }
+        if self.show_help {
+            self.show_help = false;
+            return key.code == KeyCode::Char('q');
+        }
+        let tasks = self.tab == Tab::Tasks;
         match key.code {
             KeyCode::Char('q') => return true,
-            KeyCode::Char('j') | KeyCode::Down => self.move_by(1),
-            KeyCode::Char('k') | KeyCode::Up => self.move_by(-1),
-            KeyCode::Home => self.select_row(0),
-            KeyCode::End => self.move_by(isize::MAX),
+            KeyCode::Char('?') => self.show_help = true,
+            KeyCode::Tab | KeyCode::BackTab => {
+                self.tab = if tasks { Tab::Decisions } else { Tab::Tasks };
+            }
+            KeyCode::Char('j') | KeyCode::Down if tasks => self.move_by(1),
+            KeyCode::Char('k') | KeyCode::Up if tasks => self.move_by(-1),
+            KeyCode::Home if tasks => self.select_row(0),
+            KeyCode::End if tasks => self.move_by(isize::MAX),
+            KeyCode::Char('j') | KeyCode::Down => self.move_decision_by(1),
+            KeyCode::Char('k') | KeyCode::Up => self.move_decision_by(-1),
+            KeyCode::Home => self.decision_row = 0,
+            KeyCode::End => self.move_decision_by(isize::MAX),
+            KeyCode::Char('f') if tasks => self.cycle_state_filter(),
+            KeyCode::Char('r') if tasks => self.ready_only = !self.ready_only,
+            KeyCode::Char('s') if tasks => {
+                self.sort = match self.sort {
+                    Sort::Dependencies => Sort::State,
+                    Sort::State => Sort::Dependencies,
+                };
+            }
+            KeyCode::Char('/') if tasks => self.typing_filter = true,
+            KeyCode::Esc if tasks => self.text_filter.clear(),
             _ => {}
         }
         false
+    }
+
+    fn on_filter_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Esc => {
+                self.text_filter.clear();
+                self.typing_filter = false;
+            }
+            KeyCode::Enter => self.typing_filter = false,
+            KeyCode::Backspace => {
+                self.text_filter.pop();
+            }
+            KeyCode::Char(c) => self.text_filter.push(c),
+            _ => {}
+        }
     }
 }

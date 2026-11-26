@@ -112,3 +112,24 @@ A decision:
 `status` is `ruled` or `live-default`. `ruled_by` and `ruled_at` are `null` until `tg rule` turns a live default into a ruling; a decision recorded without `--default` is ruled from the start and keeps them `null`.
 
 Errors go to stderr with exit status 1 (2 for a usage error). With `--json`, stderr carries only `{"error": "..."}`.
+
+## Viewer
+
+`tg view` opens a read-only terminal viewer on the graph from `--graph` or `TG_GRAPH`, or on one you pick from the graphs in `$TG_HOME`. It never writes the graph. It re-reads the file whenever it changes, keeps the selection on the same task and shows the time of the last reload in the header. If a read fails, it keeps showing the last good read and puts the error in the status line.
+
+```sh
+tg view --graph billing
+```
+
+The Tasks tab lists tasks with every dep before the tasks that wait for it; `●` marks the tasks `tg ready` would list. The detail pane shows every field, deps and dependents with their states, and notes newest first. The Decisions tab lists decisions with live defaults highlighted, and who ruled and when. Below 100 columns the list sits above the detail.
+
+| Key | Does |
+|---|---|
+| `j` / `k`, `↓` / `↑`, `Home` / `End` | Move |
+| `Tab` | Switch between tasks and decisions |
+| `f` | Step the state filter: all, then each state |
+| `r` | Show only ready tasks |
+| `/` | Filter on ID and title; `Enter` keeps it, `Esc` clears it |
+| `s` | Sort by dependencies, or by state: in_progress, review, blocked, todo, done, dropped |
+| `?` | Help |
+| `q` | Quit |

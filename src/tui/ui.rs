@@ -2,10 +2,10 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Wrap};
 
-use crate::model::{Graph, State, Task};
-use crate::tui::app::App;
+use crate::model::{Decision, DecisionStatus, Graph, State, Task};
+use crate::tui::app::{App, Sort, Tab};
 
 /// Below this width the list sits above the detail instead of beside it.
 const SIDE_BY_SIDE_WIDTH: u16 = 100;
@@ -43,17 +43,71 @@ pub fn split_body(area: Rect) -> [Rect; 2] {
 }
 
 pub fn draw(frame: &mut Frame, app: &App) {
-    let [header, body, status] = Layout::vertical([
+    let [header, tabs, body, status] = Layout::vertical([
+        Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Min(0),
         Constraint::Length(1),
     ])
     .areas(frame.area());
     draw_header(frame, header, app);
+    draw_tabs(frame, tabs, app);
     let [list, detail] = split_body(body);
-    draw_task_list(frame, list, app);
-    draw_task_detail(frame, detail, app);
+    match app.tab {
+        Tab::Tasks => {
+            draw_task_list(frame, list, app);
+            draw_task_detail(frame, detail, app);
+        }
+        Tab::Decisions => {
+            draw_decision_list(frame, list, app);
+            draw_decision_detail(frame, detail, app);
+        }
+    }
     draw_status(frame, status, app);
+    if app.show_help {
+        draw_help(frame);
+    }
+}
+
+fn draw_tabs(frame: &mut Frame, area: Rect, app: &App) {
+    let tab = |label: String, active: bool| {
+        if active {
+            Span::from(format!(" {label} ")).reversed()
+        } else {
+            Span::from(format!(" {label} ")).dim()
+        }
+    };
+    let tabs = Line::from(vec![
+        Span::from(" "),
+        tab("Tasks".into(), app.tab == Tab::Tasks),
+        Span::from(" "),
+        tab(
+            format!("Decisions ({})", app.decisions().len()),
+            app.tab == Tab::Decisions,
+        ),
+    ]);
+    frame.render_widget(tabs, area);
+    if app.tab == Tab::Tasks {
+        let mut view = vec![
+            match app.sort {
+                Sort::Dependencies => "sort: dependencies".to_owned(),
+                Sort::State => "sort: state".to_owned(),
+            },
+            format!("state: {}", app.state_filter.map_or("all", |s| s.as_str())),
+        ];
+        if app.ready_only {
+            view.push("ready only".to_owned());
+        }
+        if !app.text_filter.is_empty() {
+            view.push(format!("filter: {}", app.text_filter));
+        }
+        frame.render_widget(
+            Line::from(format!("{} ", view.join(" · ")))
+                .right_aligned()
+                .dim(),
+            area,
+        );
+    }
 }
 
 fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
@@ -68,19 +122,125 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
         format!("{READY_MARK} ready {}", app.ready_count()),
         Style::new().fg(Color::Cyan),
     ));
-    frame.render_widget(Line::from(spans), area);
-    frame.render_widget(
-        Line::from(format!("{} ", app.loaded)).right_aligned().dim(),
-        area,
-    );
+    let loaded = format!(" {} ", app.loaded);
+    let [counts, clock] = Layout::horizontal([
+        Constraint::Min(0),
+        Constraint::Length(loaded.chars().count() as u16),
+    ])
+    .areas(area);
+    frame.render_widget(Line::from(spans), counts);
+    frame.render_widget(Line::from(loaded).dim(), clock);
 }
 
 fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
-    let line = match &app.error {
-        Some(error) => Line::from(format!(" {error}")).fg(Color::Red),
-        None => Line::from(" j/k move · Home/End · q quit").dim(),
+    let line = if app.typing_filter {
+        Line::from(vec![
+            Span::from(format!(" /{}", app.text_filter)),
+            Span::from("▏").fg(Color::Cyan),
+            Span::from("  Enter keeps the filter · Esc clears it").dim(),
+        ])
+    } else if let Some(error) = &app.error {
+        Line::from(format!(" {error}")).fg(Color::Red)
+    } else {
+        Line::from(" q quit · ? help · j/k move · Tab decisions · f state · r ready only · / filter · s sort").dim()
     };
     frame.render_widget(line, area);
+}
+
+const HELP: [(&str, &str); 11] = [
+    ("j / k, ↓ / ↑", "move"),
+    ("Home / End", "first / last"),
+    ("Tab", "switch between tasks and decisions"),
+    ("f", "step the state filter: all, then each state"),
+    ("r", "show only ready tasks"),
+    ("/", "filter on ID and title; Enter keeps it, Esc clears it"),
+    ("Esc", "clear the text filter"),
+    ("s", "sort by dependencies or by state"),
+    ("?", "this help; any key but q closes it"),
+    ("q", "quit"),
+    (READY_MARK, "ready: todo, and every dep done or dropped"),
+];
+
+fn draw_help(frame: &mut Frame) {
+    let lines: Vec<Line> = HELP
+        .iter()
+        .map(|(key, what)| {
+            Line::from(vec![
+                Span::from(format!(" {key:<14}")).fg(Color::Cyan),
+                Span::from(*what),
+            ])
+        })
+        .collect();
+    let area = frame.area();
+    let width = 74.min(area.width);
+    let height = (HELP.len() as u16 + 2).min(area.height);
+    let popup = Rect {
+        x: area.x + (area.width - width) / 2,
+        y: area.y + (area.height - height) / 2,
+        width,
+        height,
+    };
+    frame.render_widget(Clear, popup);
+    frame.render_widget(
+        Paragraph::new(lines).block(Block::bordered().title(" Keys ")),
+        popup,
+    );
+}
+
+fn decision_item(decision: &Decision) -> ListItem<'_> {
+    let line = Line::from(vec![
+        Span::from(format!("{:<4} ", decision.id)),
+        Span::from(format!("{:<12} ", decision.status.as_str())),
+        Span::from(decision.text.as_str()),
+    ]);
+    match decision.status {
+        DecisionStatus::LiveDefault => ListItem::new(line.fg(Color::Yellow).bold()),
+        DecisionStatus::Ruled => ListItem::new(line),
+    }
+}
+
+fn draw_decision_list(frame: &mut Frame, area: Rect, app: &App) {
+    let decisions = app.decisions();
+    let block = Block::bordered().title(format!(" Decisions ({}) ", decisions.len()));
+    if decisions.is_empty() {
+        frame.render_widget(Paragraph::new(" no decisions yet").block(block), area);
+        return;
+    }
+    let list = List::new(decisions.iter().map(decision_item))
+        .block(block)
+        .highlight_style(Style::new().add_modifier(Modifier::REVERSED));
+    let mut state = ListState::default().with_selected(app.selected_decision_index());
+    frame.render_stateful_widget(list, area, &mut state);
+}
+
+fn draw_decision_detail(frame: &mut Frame, area: Rect, app: &App) {
+    let block = Block::bordered().title(" Detail ");
+    let Some(decision) = app.selected_decision() else {
+        frame.render_widget(block, area);
+        return;
+    };
+    let status = match decision.status {
+        DecisionStatus::LiveDefault => Span::from("live-default").fg(Color::Yellow).bold(),
+        DecisionStatus::Ruled => Span::from("ruled"),
+    };
+    let lines = vec![
+        Line::from(decision.id.as_str().bold()),
+        Line::default(),
+        field("status", vec![status]),
+        field("by", text_or_dash(Some(&decision.by))),
+        field("at", text_or_dash(Some(&decision.at))),
+        field("ruled by", text_or_dash(decision.ruled_by.as_deref())),
+        field("ruled at", text_or_dash(decision.ruled_at.as_deref())),
+        field("tasks", task_refs(app.graph(), &decision.tasks)),
+        Line::default(),
+        Line::from(decision.text.as_str()),
+    ];
+    frame.render_widget(
+        Paragraph::new(Text::from(lines))
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        area,
+    );
 }
 
 fn task_item<'a>(app: &App, task: &'a Task, id_width: usize) -> ListItem<'a> {

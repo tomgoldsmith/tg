@@ -1,9 +1,11 @@
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::style::Color;
 
-use crate::model::{Graph, Note, State, Task};
+use crate::model::{Decision, DecisionStatus, Graph, Note, State, Task};
 use crate::store::Store;
-use crate::tui::app::App;
+use crate::tui::app::{App, Tab};
 use crate::tui::source::Source;
 use crate::tui::ui;
 
@@ -45,13 +47,38 @@ fn diamond() -> Graph {
     graph
 }
 
-fn screen(app: &App) -> Vec<String> {
+fn terminal(app: &App) -> Terminal<TestBackend> {
     let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
     terminal.draw(|frame| ui::draw(frame, app)).unwrap();
+    terminal
+}
+
+fn screen(app: &App) -> Vec<String> {
+    let terminal = terminal(app);
     let buffer = terminal.backend().buffer();
     (0..HEIGHT)
         .map(|y| (0..WIDTH).map(|x| buffer[(x, y)].symbol()).collect())
         .collect()
+}
+
+fn press(app: &mut App, keys: &[KeyCode]) {
+    for key in keys {
+        app.on_key(KeyEvent::new(*key, KeyModifiers::NONE));
+    }
+}
+
+fn list_ids(app: &App) -> Vec<String> {
+    let list = list_pane(&screen(app));
+    let mut rows: Vec<(usize, &str)> = ["api", "cms", "e2e", "migrate"]
+        .into_iter()
+        .filter_map(|id| {
+            list.iter()
+                .position(|l| l.split_whitespace().any(|w| w == id))
+                .map(|row| (row, id))
+        })
+        .collect();
+    rows.sort();
+    rows.into_iter().map(|(_, id)| id.to_owned()).collect()
 }
 
 fn list_pane(screen: &[String]) -> Vec<String> {
@@ -173,4 +200,80 @@ fn a_failed_reload_keeps_the_last_good_graph_and_says_why() {
     let screen = screen(&app);
     assert!(screen[HEIGHT as usize - 1].contains("reload failed"));
     assert!(source.poll().is_some(), "a failed read is retried");
+}
+
+#[test]
+fn s_sorts_active_work_first_and_back_again() {
+    let mut app = App::new(diamond(), "t".into());
+    press(&mut app, &[KeyCode::Char('s')]);
+    assert_eq!(list_ids(&app), ["cms", "api", "e2e", "migrate"]);
+    press(&mut app, &[KeyCode::Char('s')]);
+    assert_eq!(list_ids(&app), ["migrate", "api", "cms", "e2e"]);
+}
+
+#[test]
+fn filters_narrow_the_list_and_esc_clears_the_text() {
+    let mut app = App::new(diamond(), "t".into());
+    press(&mut app, &[KeyCode::Char('f')]);
+    assert_eq!(list_ids(&app), ["api", "e2e"], "todo only");
+    press(&mut app, &[KeyCode::Char('r')]);
+    assert_eq!(list_ids(&app), ["api"], "todo and ready");
+    press(&mut app, &[KeyCode::Char('r')]);
+    for _ in 0..6 {
+        press(&mut app, &[KeyCode::Char('f')]);
+    }
+    assert_eq!(app.state_filter, None, "f wraps round to all");
+
+    press(
+        &mut app,
+        &[
+            KeyCode::Char('/'),
+            KeyCode::Char('E'),
+            KeyCode::Char('n'),
+            KeyCode::Char('d'),
+        ],
+    );
+    assert_eq!(list_ids(&app), ["api", "e2e"], "case-blind match on titles");
+    press(&mut app, &[KeyCode::Char('q')]);
+    assert!(app.text_filter.ends_with('q'), "q is text while typing");
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(list_ids(&app), ["migrate", "api", "cms", "e2e"]);
+}
+
+#[test]
+fn the_decisions_tab_highlights_live_defaults_and_shows_who_ruled() {
+    let mut graph = diamond();
+    let decision = |id: &str, status, ruled_by: Option<&str>| Decision {
+        id: id.into(),
+        at: "2026-11-26T10:00:00Z".into(),
+        by: "em".into(),
+        text: format!("text of {id}"),
+        status,
+        tasks: vec!["api".into()],
+        ruled_at: ruled_by.map(|_| "2026-11-26T12:00:00Z".into()),
+        ruled_by: ruled_by.map(Into::into),
+    };
+    graph.decisions = vec![
+        decision("D1", DecisionStatus::Ruled, Some("tom")),
+        decision("D2", DecisionStatus::LiveDefault, None),
+    ];
+    let mut app = App::new(graph, "t".into());
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(app.tab, Tab::Decisions);
+
+    let terminal = terminal(&app);
+    let buffer = terminal.backend().buffer();
+    let screen = screen(&app);
+    let list = list_pane(&screen);
+    let colour_of = |id: &str| {
+        let y = list.iter().position(|l| l.contains(id)).unwrap();
+        let x = list[y].chars().position(|c| c == 'D').unwrap();
+        buffer[(x as u16, y as u16)].fg
+    };
+    assert_eq!(colour_of("D2"), Color::Yellow);
+    assert_ne!(colour_of("D1"), Color::Yellow);
+
+    let detail = detail_pane(&screen);
+    assert!(detail_line(&detail, "ruled by").contains("tom"));
+    assert!(detail_line(&detail, "ruled at").contains("2026-11-26T12:00:00Z"));
 }
