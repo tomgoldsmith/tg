@@ -842,3 +842,71 @@ fn approve_rechecks_placeholders_against_the_current_text() {
     assert_eq!(forced["status"], "approved");
     assert_eq!(forced["approved"], 1);
 }
+
+#[test]
+fn check_finds_text_a_formatter_wrapped_and_text_in_a_crlf_file() {
+    let env = Env::new();
+    git(env.repo.path(), &["init", "-q"]);
+    env.write(
+        "src/a.tsx",
+        "<p>\n  <Trans>\n    Save your\n    changes before you go\n  </Trans>\n</p>\n",
+    );
+    env.write(
+        "src/b.tsx",
+        "a\r\nb\r\nconst m = `Carry ${size}\r\n  now`\r\n",
+    );
+    env.write("src/c.tsx", "export const x = 1\n");
+    git(env.repo.path(), &["add", "-A"]);
+    env.add("WRAP", "Save your changes before you go", "src/a.tsx");
+    env.add("CRLF", "Carry {size} now", "src/b.tsx");
+    env.add("ELSEWHERE", "Save your changes before you go", "src/c.tsx");
+
+    let wrapped = check_of(&env, "WRAP");
+    assert_eq!(wrapped["result"], "found");
+    assert_eq!(wrapped["lines"], json!([3]));
+    let crlf = check_of(&env, "CRLF");
+    assert_eq!(crlf["result"], "found");
+    assert_eq!(crlf["lines"], json!([3]));
+    assert_eq!(
+        check_of(&env, "ELSEWHERE")["candidates"],
+        json!([{ "file": "src/a.tsx", "line": 3 }])
+    );
+}
+
+#[test]
+fn the_repo_search_ignores_git_config_that_changes_its_output() {
+    let env = Env::new();
+    git(env.repo.path(), &["init", "-q"]);
+    for (key, value) in [
+        ("grep.fullName", "true"),
+        ("color.grep", "always"),
+        ("color.ui", "always"),
+    ] {
+        git(env.repo.path(), &["config", key, value]);
+    }
+    std::fs::create_dir_all(env.repo.path().join("web/src")).unwrap();
+    std::fs::write(env.repo.path().join("web/src/moved.tsx"), "Save it\n").unwrap();
+    std::fs::write(env.repo.path().join("web/src/a.tsx"), "x\n").unwrap();
+    git(env.repo.path(), &["add", "-A"]);
+    let web = env.repo.path().join("web");
+    env.run(&["copy", "init", "sub", "--root", web.to_str().unwrap()]);
+    env.run(&[
+        "copy",
+        "--book",
+        "sub",
+        "add",
+        "E1",
+        "Save it",
+        "--file",
+        "src/a.tsx",
+        "--kind",
+        "button",
+        "--audience",
+        "customer",
+    ]);
+    let all = env.json(&["copy", "--book", "sub", "check", "E1"]);
+    assert_eq!(
+        all[0]["check"]["candidates"],
+        json!([{ "file": "src/moved.tsx", "line": 1 }])
+    );
+}

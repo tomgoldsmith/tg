@@ -1,5 +1,7 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::fmt;
+
+use regex::Regex;
 
 /// A piece of copy text: wording to match as written, or a `{name}` token that stands for
 /// whatever the code puts there.
@@ -112,77 +114,74 @@ impl Match {
     }
 }
 
-/// Every place `text` occurs in `haystack`, leftmost first and not overlapping. Literal wording
-/// must match exactly, line breaks included; each placeholder matches a run of one or more
+/// Finds a copy text in a file. Literal wording matches as written, except that any run of
+/// whitespace matches any run of whitespace, line breaks included, so wording a formatter has
+/// wrapped across indented lines is still found. Each placeholder matches a run of one or more
 /// characters within one line.
-pub fn find_all(haystack: &str, text: &str) -> Vec<Match> {
-    let segments = parse(text);
-    if segments.is_empty() {
-        return Vec::new();
+#[derive(Debug, Clone)]
+pub struct Matcher {
+    /// `None` for a text with nothing in it, which matches nowhere.
+    regex: Option<Regex>,
+}
+
+impl Matcher {
+    pub fn new(text: &str) -> Result<Self, String> {
+        let segments = parse(text);
+        if segments.is_empty() {
+            return Ok(Matcher { regex: None });
+        }
+        let mut pattern = String::new();
+        for segment in segments {
+            match segment {
+                Segment::Literal(literal) => push_literal(&mut pattern, &literal),
+                Segment::Placeholder(_) => pattern.push_str(r"[^\r\n]+?"),
+            }
+        }
+        let regex = Regex::new(&pattern).map_err(|e| format!("cannot search for the text: {e}"))?;
+        Ok(Matcher { regex: Some(regex) })
     }
-    let mut matches = Vec::new();
-    let mut pos = 0;
-    while pos < haystack.len() {
-        let start = match &segments[0] {
-            Segment::Literal(first) => match haystack[pos..].find(first.as_str()) {
-                Some(offset) => pos + offset,
-                None => break,
-            },
-            Segment::Placeholder(_) => pos,
+
+    /// Every match in `haystack`, leftmost first and not overlapping.
+    pub fn find_all(&self, haystack: &str) -> Vec<Match> {
+        let Some(regex) = &self.regex else {
+            return Vec::new();
         };
-        let mut failed = HashSet::new();
-        match match_at(haystack, start, &segments, &mut failed) {
-            Some(end) => {
-                let line = haystack[..start].matches('\n').count() + 1;
-                matches.push(Match { start, end, line });
-                pos = end;
-            }
-            None => {
-                let step = haystack[start..].chars().next().map_or(1, char::len_utf8);
-                pos = start + step;
-            }
-        }
+        let mut line = 1;
+        let mut counted = 0;
+        regex
+            .find_iter(haystack)
+            .map(|m| {
+                line += haystack[counted..m.start()].matches('\n').count();
+                counted = m.start();
+                Match {
+                    start: m.start(),
+                    end: m.end(),
+                    line,
+                }
+            })
+            .collect()
     }
-    matches
 }
 
-/// The end of the shortest match of `segments` starting at `pos`. `failed` remembers the
-/// (segments left, position) pairs already ruled out, which keeps several placeholders on a
-/// long line from retrying the same split over and over.
-fn match_at(
-    haystack: &str,
-    pos: usize,
-    segments: &[Segment],
-    failed: &mut HashSet<(usize, usize)>,
-) -> Option<usize> {
-    let Some((first, rest)) = segments.split_first() else {
-        return Some(pos);
-    };
-    if failed.contains(&(segments.len(), pos)) {
-        return None;
-    }
-    let found = match first {
-        Segment::Literal(literal) => {
-            if haystack[pos..].starts_with(literal.as_str()) {
-                match_at(haystack, pos + literal.len(), rest, failed)
-            } else {
-                None
-            }
+/// Appends `literal` to `pattern`: each run of whitespace as `\s+`, everything else escaped.
+fn push_literal(pattern: &mut String, literal: &str) {
+    let mut rest = literal;
+    while !rest.is_empty() {
+        let space = rest.len() - rest.trim_start().len();
+        if space > 0 {
+            pattern.push_str(r"\s+");
+            rest = &rest[space..];
+            continue;
         }
-        Segment::Placeholder(_) => haystack[pos..]
-            .char_indices()
-            .take_while(|(_, c)| !matches!(c, '\n' | '\r'))
-            .find_map(|(i, c)| match_at(haystack, pos + i + c.len_utf8(), rest, failed)),
-    };
-    if found.is_none() {
-        failed.insert((segments.len(), pos));
+        let word = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        pattern.push_str(&regex::escape(&rest[..word]));
+        rest = &rest[word..];
     }
-    found
 }
 
-/// The longest run of literal wording in `text` that stays on one line: what a fixed-string
-/// search can look for before the full match confirms it. `None` when the text is all
-/// placeholders.
+/// The longest run of literal wording in `text` without whitespace: what a fixed-string search
+/// can look for before the full match confirms it. `None` when the text is all placeholders and
+/// whitespace.
 pub fn longest_fragment(text: &str) -> Option<String> {
     parse(text)
         .into_iter()
@@ -190,8 +189,12 @@ pub fn longest_fragment(text: &str) -> Option<String> {
             Segment::Literal(literal) => Some(literal),
             Segment::Placeholder(_) => None,
         })
-        .flat_map(|literal| literal.lines().map(str::to_owned).collect::<Vec<_>>())
-        .filter(|fragment| !fragment.trim().is_empty())
+        .flat_map(|literal| {
+            literal
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
         .max_by_key(|fragment| fragment.chars().count())
 }
 
@@ -261,6 +264,10 @@ mod tests {
         assert_eq!(diff("{{x}} {y}", "{y}"), None);
     }
 
+    fn find_all(haystack: &str, text: &str) -> Vec<Match> {
+        Matcher::new(text).unwrap().find_all(haystack)
+    }
+
     fn lines(haystack: &str, text: &str) -> Vec<usize> {
         find_all(haystack, text).iter().map(|m| m.line).collect()
     }
@@ -291,10 +298,63 @@ mod tests {
     }
 
     #[test]
-    fn literal_text_keeps_its_line_breaks() {
+    fn any_run_of_whitespace_matches_any_other() {
         let file = "a\nDear {name},\nThanks\n";
         assert_eq!(lines(file, "Dear {{name}},\nThanks"), [2]);
-        assert!(find_all(file, "Dear {{name}}, Thanks").is_empty());
+        assert_eq!(lines(file, "Dear {{name}}, Thanks"), [2]);
+        assert_eq!(lines(file, "Dear   {{name}},\t\tThanks"), [2]);
+        assert!(find_all(file, "Dear {{name}},Thanks").is_empty());
+        assert!(find_all("Dear{name}, Thanks", "Dear {{name}}, Thanks").is_empty());
+    }
+
+    #[test]
+    fn text_wrapped_over_indented_lines_is_found_on_its_first_line() {
+        let file = "<p>\n  <Trans>\n    This email would carry {size} of\n    attachments, over the limit\n  </Trans>\n</p>\n";
+        assert_eq!(
+            lines(
+                file,
+                "This email would carry {{size}} of attachments, over the limit"
+            ),
+            [3]
+        );
+    }
+
+    #[test]
+    fn a_placeholder_stays_within_a_line_while_whitespace_around_it_may_not() {
+        assert_eq!(lines("carry\n  ${size} of", "carry {size} of"), [1]);
+        assert!(find_all("carry ${\nsize} now", "carry {size} now").is_empty());
+    }
+
+    #[test]
+    fn straight_and_curly_quotes_differ() {
+        assert!(find_all("You\u{2019}re done", "You're done").is_empty());
+        assert!(find_all("You're done", "You\u{2019}re done").is_empty());
+        assert_eq!(lines("You\u{2019}re done", "You\u{2019}re done"), [1]);
+    }
+
+    #[test]
+    fn regex_syntax_in_the_text_is_literal() {
+        assert_eq!(
+            lines("Cost: $5 (approx.) [*]", "Cost: $5 (approx.) [*]"),
+            [1]
+        );
+        assert!(find_all("Cost: $5 (approxx) [*]", "Cost: $5 (approx.) [*]").is_empty());
+    }
+
+    #[test]
+    fn line_numbers_count_every_line_before_each_match() {
+        let file = "1 file\n\nx\n2 files and 3 files\n\n4 files\n";
+        assert_eq!(lines(file, "{n} files"), [4, 4, 6]);
+    }
+
+    #[test]
+    fn a_long_line_starting_with_a_placeholder_is_matched_quickly() {
+        let line = format!("{}9 files", "a".repeat(1 << 20));
+        let started = std::time::Instant::now();
+        assert_eq!(lines(&line, "{n} files"), [1]);
+        assert!(find_all(&"a".repeat(1 << 20), "{n} files").is_empty());
+        let elapsed = started.elapsed();
+        assert!(elapsed.as_secs_f64() < 1.0, "{elapsed:?}");
     }
 
     #[test]
@@ -304,15 +364,16 @@ mod tests {
     }
 
     #[test]
-    fn the_longest_fragment_stays_on_one_line() {
+    fn the_longest_fragment_has_no_whitespace() {
         assert_eq!(
             longest_fragment("Carry {size} of attachments").as_deref(),
-            Some(" of attachments")
+            Some("attachments")
         );
         assert_eq!(
             longest_fragment("Hi {name},\nyour case moved").as_deref(),
-            Some("your case moved")
+            Some("moved")
         );
+        assert_eq!(longest_fragment("{a} {b}"), None);
         assert_eq!(longest_fragment("{a}{b}"), None);
     }
 }
