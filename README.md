@@ -1,6 +1,6 @@
 # tg
 
-A durable task graph on the command line. An engineering-manager agent keeps its plan in it, engineer agents update their tasks from their own worktrees, and `tg ready` answers "what can start now". Every command but the interactive `tg view` takes `--json` and prints a stable JSON value; without it, the output is a compact table for people.
+A durable task graph on the command line, with a [copybook](#copybook) beside it for staging changes to user-facing wording. An engineering-manager agent keeps its plan in it, engineer agents update their tasks from their own worktrees, and `tg ready` answers "what can start now". Every command but the interactive `tg view` takes `--json` and prints a stable JSON value; without it, the output is a compact table for people.
 
 ## Install
 
@@ -144,3 +144,139 @@ The Chart tab stacks tasks top to bottom in dependency layers: a task sits one r
 | `d` | Chart: hide done and dropped tasks; their dependents move up |
 | `?` | Help |
 | `q` | Quit |
+
+## Copybook
+
+A copybook stages changes to a project's user-facing copy. Each wording change otherwise pays the whole loop on its own: find the string, edit it, update the test that asserts it, run the checks, get it reviewed. In a copybook, agents capture each string, propose and approve new wording without touching code or running a build, and then one engineer applies every approved change in a single pass. The code stays the source of truth: nothing loads a copybook at run time, and `tg copy check` tells you when the book and the code disagree.
+
+The workflow:
+
+1. **Capture.** `tg copy add` records a string as it is in the code now, with the file that holds it, what kind of copy it is and who reads it. It starts as `draft`.
+2. **Iterate.** `tg copy propose` adds numbered proposals (`proposed`); `tg copy approve` picks one (`approved`) and `tg copy keep` decides the current wording stays (`kept`). `tg copy reopen` takes either decision back. None of this touches the code.
+3. **Apply in one pass.** `tg copy pending` is the worklist: every approved entry with its file, its current text, the new text and where the current text is in the file. The engineer edits the code and the tests that assert the strings, commits once, and runs `tg copy applied <ID> --sha <commit>` for each entry. `applied` checks the file first, then makes the new text the entry's current text (`applied`).
+
+### Where books live
+
+One file per project at `$TG_HOME/<book>.copy.json`, beside the graphs and under the same rules: the same name pattern, an exclusive lock on `<book>.copy.lock` for every change, an atomic write, and a refusal to load a newer format version, an unknown field or a `"name"` that does not match the file name. Pick the book with `--book <name>` or `TG_BOOK`; `--book` goes after `copy`, as in `tg copy --book web list`. A book and a graph with the same name are separate files: `tg graphs` lists only graphs and `tg copy books` only books.
+
+A book records the absolute path of the project repo as its `root`, set by `tg copy init --root <path>` (the current directory by default). Every entry's `file` is relative to it. `add` and `set` refuse an absolute path or one that leads outside the root, and store the path with `.` and `..` resolved.
+
+### Placeholders
+
+Write the parts of a string the code fills in as `{name}` tokens: `This email would carry {size} of attachments`. `{{` and `}}` are literal braces, and a brace that opens or closes no token is kept as written.
+
+- `propose` refuses wording whose placeholders differ from the current text's, counting repeats, and names the missing and extra tokens: `missing {size}; extra {limit}`. `--force` proposes it anyway.
+- `set --text` on an approved entry checks the approved proposal against the new text the same way and keeps the approval; `--force` keeps it even when they differ.
+- When `check`, `pending` and `applied` look for a text in the code, each `{name}` matches a run of one or more characters on the same line, so `{size}` matches `${formatBytes(size)}`. Everything else, line breaks included, must match exactly.
+
+### Commands
+
+| Command | Does |
+|---|---|
+| `tg copy init <book> [--root P]` | Create a book for the repo at `P`; fails if it exists or `P` is not a directory |
+| `tg copy books` | List books in `$TG_HOME` |
+| `tg copy add <ID> <text> --file F --kind K --audience A [--task T] [--note N]` | Capture a string as `draft`. IDs follow the task ID pattern |
+| `tg copy set <ID> [--text T] [--file F] [--kind K] [--audience A] [--task T] [--clear task] [--force]` | Change only the given fields, for when the code changed underneath the entry |
+| `tg copy propose <ID> <text> --by WHO [--note N] [--force]` | Add proposal 1, 2, … and set `proposed`, dropping any approval or keep. Refused on an applied entry: add a new entry instead |
+| `tg copy approve <ID> --by WHO [--proposal N]` | Approve proposal `N`, the latest by default, and set `approved`. Refused without proposals and on an applied entry |
+| `tg copy keep <ID> --by WHO` | Keep the current text and set `kept`. Refused on an applied entry |
+| `tg copy reopen <ID>` | Take an approved or kept entry back to `proposed`, or to `draft` if it has no proposals |
+| `tg copy note <ID> <text> [--by WHO]` | Append a note |
+| `tg copy list [--status S]... [--audience A] [--kind K] [--task T] [--file F]` | Table of ID, status, audience, kind, current text and, for an approved or proposed entry, the approved or latest proposed text, each cut to 40 characters |
+| `tg copy show <ID>` | Everything about one entry, with every proposal; `*` marks the approved one |
+| `tg copy check [<ID>...]` | Look for the current text in `root/file` for every entry not yet applied, or the IDs given. Reports `found` (exactly once), `missing` or `multiple(n)`, with line numbers. When it is missing and the root is in a git repo, it searches the repo with `git grep -F` on the longest stretch of wording without a placeholder or line break, tracked files and untracked ones that are not ignored, confirms each hit with the full match and lists the candidates as `file:line`, so `set --file` can fix the entry. Exits 0 whatever it finds |
+| `tg copy pending` | Approved entries with their new text and the same check: the worklist for applying them |
+| `tg copy applied <ID> --sha SHA [--force]` | Record an approved entry as applied. Refuses, and names what it found, unless the new text is in `root/file` exactly once and the old text is gone from it, apart from where the old text lies inside the new; `--force` records it anyway. Then makes the new text the current `text`, sets `applied` and records the sha and time |
+| `tg copy rm <ID>` | Remove an entry |
+
+Kinds: `button`, `label`, `heading`, `body`, `error`, `toast`, `empty`, `notification`, `email`, `tooltip`, `other`. Audiences: `customer`, `staff`. Statuses: `draft`, `proposed`, `approved`, `kept`, `applied`.
+
+### Copybook JSON
+
+Output follows the rules in [JSON output](#json-output). An entry, printed by `add`, `set`, `propose`, `approve`, `keep`, `reopen`, `note`, `applied` and `show`, and in an array by `list`:
+
+```json
+{
+  "applied_at": "2026-11-26T16:20:00Z",
+  "applied_sha": "1a2b3c4",
+  "approved": 1,
+  "approved_by": "tom",
+  "audience": "staff",
+  "created_at": "2026-11-26T15:55:53Z",
+  "file": "src/upload.tsx",
+  "id": "SIZE",
+  "kept_by": null,
+  "kind": "error",
+  "notes": [{ "at": "2026-11-26T15:55:53Z", "by": null, "text": "shown when the total is over the limit" }],
+  "proposals": [
+    {
+      "at": "2026-11-26T16:01:00Z",
+      "by": "writer",
+      "n": 1,
+      "note": "name the limit",
+      "text": "This email has {size} of attachments, over the 7 MB limit"
+    }
+  ],
+  "status": "applied",
+  "task": "CP-1",
+  "text": "This email has {size} of attachments, over the 7 MB limit",
+  "updated_at": "2026-11-26T16:20:00Z"
+}
+```
+
+`approved` is the number of the approved proposal. `approve` sets it with `approved_by`, and `applied` keeps both as a record of what was applied. `keep` sets `kept_by`. Each change of status clears whichever of them no longer holds.
+
+A check result:
+
+```json
+{
+  "candidates": [{ "file": "src/stage.ts", "line": 1 }],
+  "count": 0,
+  "error": "cannot read src/old.tsx: No such file or directory (os error 2)",
+  "lines": [],
+  "result": "missing"
+}
+```
+
+`result` is `found`, `missing` or `multiple`, and `count` and `lines` say how many matches there are and where they start. `candidates` is `[]` unless the text is missing, and `null` when the repo search could not run, such as outside a git repo; `error` then says why. `error` also names a file that could not be read.
+
+Other commands:
+
+| Command | JSON |
+|---|---|
+| `init` | The new book: `{ "created_at", "entries": [], "name", "root", "version": 1 }` |
+| `books` | `["web"]` |
+| `check` | An array of `{ "check", "file", "id", "text" }` |
+| `pending` | An array of `{ "audience", "check", "file", "id", "kind", "new_text", "task", "text" }`, where `check` is the result for the current `text` |
+| `rm` | `{ "removed": <entry> }` |
+
+### A manager agent's session
+
+```sh
+export TG_BOOK=web
+tg copy init web --root ~/src/web
+
+# Capture: one entry per string the change touches
+tg copy add SAVE "Save" --file src/upload.tsx --kind button --audience customer --task CP-1
+tg copy add SIZE "This email would carry {size} of attachments" \
+  --file src/upload.tsx --kind error --audience staff
+tg copy add CANCEL "Cancel" --file src/upload.tsx --kind button --audience customer
+tg copy check                       # every entry found once before anyone proposes
+
+# Iterate: no code, no builds
+tg copy propose SIZE "Attachments come to {limit}" --by writer
+                                    # refused: missing {size}; extra {limit}
+tg copy propose SIZE "This email has {size} of attachments, over the 7 MB limit" --by writer
+tg copy propose SAVE "Save changes" --by writer
+tg copy approve SIZE --by tom
+tg copy approve SAVE --by tom
+tg copy keep CANCEL --by tom
+
+# Apply in one pass: hand the worklist to one engineer
+tg copy --json pending > copy-worklist.json
+#   ... the engineer edits src/upload.tsx and the tests that assert the strings, commits 1a2b3c4 ...
+tg copy applied SAVE --sha 1a2b3c4
+tg copy applied SIZE --sha 1a2b3c4
+tg copy pending                     # no approved entries
+tg copy check SAVE SIZE             # the new wording, found once each
+```
