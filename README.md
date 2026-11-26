@@ -43,8 +43,8 @@ tg graph > billing.mmd
 |---|---|
 | `tg init <name>` | Create a graph; fails if it exists |
 | `tg graphs` | List graphs in `$TG_HOME` |
-| `tg add <ID> <title> [--repo R] [--branch B] [--worktree P] [--owner O] [--dep ID]...` | Add a task in `todo`; fails if the ID exists or a dep is unknown |
-| `tg set <ID> [--state S] [--title T] [--repo R] [--branch B] [--worktree P] [--head SHA] [--pr N] [--owner O] [--clear FIELD]...` | Change only the given fields. `--clear` takes `repo`, `branch`, `worktree`, `head`, `pr` or `owner` |
+| `tg add <ID> <title> [--repo R] [--branch B] [--worktree P] [--owner O] [--dep ID]...` | Add a task in `todo`; fails if the ID exists, a dep is unknown or the task names itself as a dep. `--worktree` is stored as an absolute path: canonical when it exists, otherwise joined to the current directory |
+| `tg set <ID> [--state S] [--title T] [--repo R] [--branch B] [--worktree P] [--head SHA] [--pr N] [--owner O] [--clear FIELD]...` | Change only the given fields; `--worktree` is made absolute as for `add`. `--clear` takes `repo`, `branch`, `worktree`, `head`, `pr` or `owner` |
 | `tg dep add <ID> <DEP>` | Make ID wait for DEP. Refuses a cycle and names it: `A -> C -> B -> A`. Adding an existing edge changes nothing |
 | `tg dep rm <ID> <DEP>` | Remove the edge; fails if it is not there |
 | `tg rm <ID> [--force]` | Remove a task. Refuses while others depend on it; `--force` also removes those edges |
@@ -52,7 +52,7 @@ tg graph > billing.mmd
 | `tg show <ID>` | One task, with its dependents |
 | `tg list [--state S]... [--repo R]` | Table of tasks |
 | `tg ready` | Tasks in `todo` whose deps are all `done` or `dropped` |
-| `tg blocked` | Unfinished tasks waiting on at least one unfinished dep, with those deps |
+| `tg blocked` | Unfinished tasks that are in `blocked` or wait on at least one unfinished dep, with those deps. A dep that is not in the graph shows as `X (missing)`; a task in `blocked` with no dep holding it shows `state: blocked` |
 | `tg graph [--format mermaid\|dot]` | The graph; an edge points from a dep to the task waiting for it |
 | `tg decide <text> --by WHO [--default] [--task ID]...` | Record decision D1, D2…; `--default` makes it a live default |
 | `tg decisions` | List decisions |
@@ -89,7 +89,7 @@ Other commands:
 | Command | JSON |
 |---|---|
 | `show` | A task plus `"dependents": ["D"]` |
-| `blocked` | An array of tasks, each plus `"waiting_on": ["B", "C"]` |
+| `blocked` | An array of tasks, each plus `"waiting_on": ["B", "C"]`, every dep holding it, and `"missing": ["C"]`, those of them not in the graph. `waiting_on` is `[]` for a task in `blocked` that no dep holds |
 | `rm` | `{ "removed": <task>, "unlinked": ["IDs that lost an edge"] }` |
 | `graph` | `{ "format": "mermaid", "text": "flowchart TD\n..." }` |
 | `init` | The new graph: `{ "created_at", "decisions": [], "name", "tasks": [], "version": 1 }` |

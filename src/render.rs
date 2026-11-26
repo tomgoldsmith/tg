@@ -1,6 +1,7 @@
 use std::fmt::Write;
 
 use crate::model::{Decision, Graph, Task};
+use crate::ops::Hold;
 
 const TITLE_WIDTH: usize = 48;
 const SHORT_HEAD: usize = 7;
@@ -73,19 +74,27 @@ pub fn task_table(tasks: &[&Task]) -> String {
     )
 }
 
-pub fn blocked_table(blocked: &[(&Task, Vec<&Task>)]) -> String {
+pub fn blocked_table(blocked: &[(&Task, Vec<Hold>)]) -> String {
     let rows: Vec<Vec<String>> = blocked
         .iter()
-        .map(|(task, waiting)| {
-            let waiting: Vec<String> = waiting
-                .iter()
-                .map(|d| format!("{} ({})", d.id, d.state))
-                .collect();
+        .map(|(task, holds)| {
+            let waiting = if holds.is_empty() {
+                format!("state: {}", task.state)
+            } else {
+                let holds: Vec<String> = holds
+                    .iter()
+                    .map(|hold| match hold {
+                        Hold::Unfinished(dep) => format!("{} ({})", dep.id, dep.state),
+                        Hold::Missing(id) => format!("{id} (missing)"),
+                    })
+                    .collect();
+                holds.join(", ")
+            };
             vec![
                 task.id.clone(),
                 task.state.to_string(),
                 truncate(&task.title, TITLE_WIDTH),
-                waiting.join(", "),
+                waiting,
             ]
         })
         .collect();

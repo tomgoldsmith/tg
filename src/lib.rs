@@ -4,7 +4,7 @@ pub mod ops;
 mod render;
 pub mod store;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 use cli::{Changes, Cli, Command, DepAction, Field, GraphFormat};
@@ -100,6 +100,20 @@ fn apply_changes(task: &mut Task, changes: Changes) -> Result<()> {
     Ok(())
 }
 
+/// A worktree path as stored: canonical when it exists, otherwise joined to the current directory,
+/// so it still points at the same place when read from another directory.
+fn absolute_worktree(path: String) -> Result<String> {
+    let absolute = match std::fs::canonicalize(&path) {
+        Ok(canonical) => canonical,
+        Err(_) => std::path::absolute(&path)
+            .with_context(|| format!("cannot make the worktree path {path} absolute"))?,
+    };
+    match absolute.into_os_string().into_string() {
+        Ok(absolute) => Ok(absolute),
+        Err(absolute) => bail!("the worktree path {} is not UTF-8", absolute.display()),
+    }
+}
+
 fn selected_graph(graph: Option<String>) -> Result<String> {
     let Some(name) = graph.filter(|g| !g.is_empty()) else {
         bail!("no graph selected: pass --graph <name> or set TG_GRAPH");
@@ -150,9 +164,15 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
             deps,
         } => {
             validate_name("task ID", &id)?;
+            let worktree = worktree.map(absolute_worktree).transpose()?;
             let task = store.update(name, |graph| {
                 if graph.find(&id).is_some() {
                     bail!("task {id} already exists in graph {name}");
+                }
+                if deps.contains(&id) {
+                    bail!(
+                        "cannot add {id}: depending on itself would create the cycle {id} -> {id}"
+                    );
                 }
                 if let Some(dep) = deps.iter().find(|d| graph.find(d).is_none()) {
                     bail!("cannot add {id}: dependency {dep} is not a task in graph {name}");
@@ -193,7 +213,8 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
                 render::task_detail(&graph, task),
             ))
         }
-        Command::Set { id, changes } => {
+        Command::Set { id, mut changes } => {
+            changes.worktree = changes.worktree.map(absolute_worktree).transpose()?;
             let task = store.update(name, |graph| {
                 let task = graph.task_mut(&id)?;
                 apply_changes(task, changes)?;
@@ -286,9 +307,16 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
             let blocked = ops::blocked(&graph);
             let json: Vec<Value> = blocked
                 .iter()
-                .map(|(task, waiting)| {
+                .map(|(task, holds)| {
+                    let missing: Vec<&str> = holds
+                        .iter()
+                        .filter(|h| matches!(h, ops::Hold::Missing(_)))
+                        .map(ops::Hold::id)
+                        .collect();
                     let mut value = to_json(task);
-                    value["waiting_on"] = json!(waiting.iter().map(|d| &d.id).collect::<Vec<_>>());
+                    value["waiting_on"] =
+                        json!(holds.iter().map(ops::Hold::id).collect::<Vec<_>>());
+                    value["missing"] = json!(missing);
                     value
                 })
                 .collect();

@@ -97,6 +97,80 @@ fn blocked_lists_unfinished_tasks_with_the_deps_holding_them() {
 }
 
 #[test]
+fn blocked_lists_a_task_set_to_blocked_with_nothing_holding_it() {
+    let env = Env::new();
+    env.run(&["add", "A", "a"]);
+    env.run(&["add", "B", "b"]);
+    env.run(&["set", "A", "--state", "blocked"]);
+
+    let blocked = env.json(&["blocked"]);
+    assert_eq!(Env::ids(&blocked), ["A"]);
+    assert_eq!(blocked[0]["waiting_on"], json!([]));
+    env.tg()
+        .arg("blocked")
+        .assert()
+        .success()
+        .stdout(contains("state: blocked"));
+}
+
+#[test]
+fn blocked_names_a_dep_missing_from_the_graph() {
+    let env = Env::new();
+    env.run(&["add", "A", "a"]);
+    env.run(&["add", "B", "b", "--dep", "A"]);
+    env.run(&["add", "C", "c"]);
+    env.run(&["dep", "add", "B", "C"]);
+    let mut file = env.file();
+    file["tasks"].as_array_mut().unwrap().remove(0);
+    std::fs::write(env.graph_file(), file.to_string()).unwrap();
+
+    let blocked = env.json(&["blocked"]);
+    assert_eq!(Env::ids(&blocked), ["B"]);
+    assert_eq!(blocked[0]["waiting_on"], json!(["A", "C"]));
+    assert_eq!(blocked[0]["missing"], json!(["A"]));
+    env.tg()
+        .arg("blocked")
+        .assert()
+        .success()
+        .stdout(contains("A (missing), C (todo)"));
+}
+
+#[test]
+fn add_with_itself_as_a_dep_is_refused_as_a_cycle() {
+    let env = Env::new();
+    let err = env.fails(&["add", "A", "a", "--dep", "A"]);
+    assert!(err.contains("cycle A -> A"), "{err}");
+    assert!(!err.contains("not a task"), "{err}");
+    assert_eq!(env.file()["tasks"], json!([]));
+}
+
+#[test]
+fn worktree_is_stored_as_an_absolute_path() {
+    let env = Env::new();
+    let cwd = tempfile::tempdir().unwrap();
+    std::fs::create_dir(cwd.path().join("wt")).unwrap();
+    let cwd_real = std::fs::canonicalize(cwd.path()).unwrap();
+
+    let out = env
+        .tg()
+        .current_dir(cwd.path())
+        .args(["--json", "add", "A", "a", "--worktree", "./wt/../wt"])
+        .assert()
+        .success();
+    let task: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(task["worktree"], json!(cwd_real.join("wt")));
+
+    let out = env
+        .tg()
+        .current_dir(cwd.path())
+        .args(["--json", "set", "A", "--worktree", "not-yet"])
+        .assert()
+        .success();
+    let task: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(task["worktree"], json!(cwd_real.join("not-yet")));
+}
+
+#[test]
 fn rm_refuses_while_tasks_depend_on_it() {
     let env = Env::new();
     chain(&env);

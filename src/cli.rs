@@ -87,7 +87,7 @@ pub enum Command {
     /// Tasks in todo whose deps are all done or dropped
     Ready,
 
-    /// Unfinished tasks waiting on an unfinished dep
+    /// Unfinished tasks in blocked, or waiting on a dep that is unfinished or missing
     Blocked,
 
     /// Print the graph as Mermaid or Graphviz dot

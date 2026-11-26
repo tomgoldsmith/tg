@@ -51,20 +51,39 @@ pub fn ready(graph: &Graph) -> Vec<&Task> {
         .collect()
 }
 
-/// Unfinished tasks with at least one unfinished dep, each with the deps holding it.
-pub fn blocked(graph: &Graph) -> Vec<(&Task, Vec<&Task>)> {
+/// A dep that holds up the task depending on it.
+pub enum Hold<'g> {
+    Unfinished(&'g Task),
+    /// Named in `deps` but not a task in the graph.
+    Missing(&'g str),
+}
+
+impl Hold<'_> {
+    pub fn id(&self) -> &str {
+        match self {
+            Hold::Unfinished(task) => &task.id,
+            Hold::Missing(id) => id,
+        }
+    }
+}
+
+/// Unfinished tasks that are in `blocked` or have a dep holding them up, each with those deps.
+pub fn blocked(graph: &Graph) -> Vec<(&Task, Vec<Hold<'_>>)> {
     graph
         .tasks
         .iter()
         .filter(|t| !t.state.is_finished())
         .filter_map(|t| {
-            let waiting: Vec<&Task> = t
+            let holds: Vec<Hold> = t
                 .deps
                 .iter()
-                .filter_map(|d| graph.find(d))
-                .filter(|d| !d.state.is_finished())
+                .filter_map(|d| match graph.find(d) {
+                    Some(dep) if dep.state.is_finished() => None,
+                    Some(dep) => Some(Hold::Unfinished(dep)),
+                    None => Some(Hold::Missing(d)),
+                })
                 .collect();
-            (!waiting.is_empty()).then_some((t, waiting))
+            (t.state == State::Blocked || !holds.is_empty()).then_some((t, holds))
         })
         .collect()
 }
@@ -162,6 +181,15 @@ mod tests {
         assert_eq!(
             cycle_path(&g, "C", "A").unwrap().join(" -> "),
             "C -> A -> B -> C"
+        );
+    }
+
+    #[test]
+    fn a_dead_end_explored_first_is_left_out_of_the_path() {
+        let g = graph(&[("A", &["B", "C"]), ("B", &[]), ("C", &["D"]), ("D", &[])]);
+        assert_eq!(
+            cycle_path(&g, "D", "A").unwrap().join(" -> "),
+            "D -> A -> C -> D"
         );
     }
 
