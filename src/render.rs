@@ -1,0 +1,119 @@
+use std::fmt::Write;
+
+use crate::model::{Graph, Task};
+
+const TITLE_WIDTH: usize = 48;
+const SHORT_HEAD: usize = 7;
+
+pub fn short_head(head: &str) -> &str {
+    match head.char_indices().nth(SHORT_HEAD) {
+        Some((i, _)) => &head[..i],
+        None => head,
+    }
+}
+
+fn truncate(text: &str, width: usize) -> String {
+    if text.chars().count() <= width {
+        return text.to_owned();
+    }
+    let mut out: String = text.chars().take(width - 1).collect();
+    out.push('…');
+    out
+}
+
+/// Left-aligned columns separated by two spaces, with no trailing padding.
+pub fn table(header: &[&str], rows: &[Vec<String>]) -> String {
+    let mut widths: Vec<usize> = header.iter().map(|h| h.chars().count()).collect();
+    for row in rows {
+        for (i, cell) in row.iter().enumerate() {
+            widths[i] = widths[i].max(cell.chars().count());
+        }
+    }
+    let header_row: Vec<String> = header.iter().map(|h| (*h).to_owned()).collect();
+    let mut out = String::new();
+    for row in std::iter::once(&header_row).chain(rows) {
+        let mut line = String::new();
+        for (i, cell) in row.iter().enumerate() {
+            if i > 0 {
+                line.push_str("  ");
+            }
+            let pad = widths[i] - cell.chars().count();
+            line.push_str(cell);
+            line.extend(std::iter::repeat_n(' ', pad));
+        }
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out.pop();
+    out
+}
+
+pub fn task_table(tasks: &[&Task]) -> String {
+    let rows: Vec<Vec<String>> = tasks
+        .iter()
+        .map(|t| {
+            vec![
+                t.id.clone(),
+                t.state.to_string(),
+                truncate(&t.title, TITLE_WIDTH),
+                t.deps.join(","),
+                t.branch.clone().unwrap_or_default(),
+                t.head
+                    .as_deref()
+                    .map(short_head)
+                    .unwrap_or_default()
+                    .to_owned(),
+                t.pr.map(|n| format!("#{n}")).unwrap_or_default(),
+            ]
+        })
+        .collect();
+    table(
+        &["ID", "STATE", "TITLE", "DEPS", "BRANCH", "HEAD", "PR"],
+        &rows,
+    )
+}
+
+pub fn task_detail(graph: &Graph, task: &Task) -> String {
+    let mut out = format!("{}  {}\n", task.id, task.title);
+    let mut field = |label: &str, value: Option<String>| {
+        if let Some(value) = value {
+            let _ = writeln!(out, "  {label:<11}{value}");
+        }
+    };
+    field("state", Some(task.state.to_string()));
+    field("owner", task.owner.clone());
+    field("repo", task.repo.clone());
+    field("branch", task.branch.clone());
+    field("worktree", task.worktree.clone());
+    field("head", task.head.clone());
+    field("pr", task.pr.map(|n| format!("#{n}")));
+    let deps: Vec<String> = task
+        .deps
+        .iter()
+        .map(|d| match graph.find(d) {
+            Some(dep) => format!("{d} ({})", dep.state),
+            None => format!("{d} (missing)"),
+        })
+        .collect();
+    field("deps", (!deps.is_empty()).then(|| deps.join(", ")));
+    let dependents = graph.dependents(&task.id);
+    field(
+        "dependents",
+        (!dependents.is_empty()).then(|| dependents.join(", ")),
+    );
+    field("created", Some(task.created_at.clone()));
+    field("updated", Some(task.updated_at.clone()));
+    if !task.notes.is_empty() {
+        out.push_str("  notes\n");
+        for note in &task.notes {
+            let by = note
+                .by
+                .as_deref()
+                .map(|b| format!(" {b}"))
+                .unwrap_or_default();
+            let _ = writeln!(out, "    {}{by}: {}", note.at, note.text);
+        }
+    }
+    out.pop();
+    out
+}

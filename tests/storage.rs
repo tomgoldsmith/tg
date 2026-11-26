@@ -1,0 +1,183 @@
+mod common;
+
+use std::process::Stdio;
+
+use common::Env;
+use predicates::str::contains;
+use tg::store::Store;
+
+#[test]
+fn init_writes_a_version_1_file_and_refuses_an_existing_graph() {
+    let env = Env::new();
+    let file = env.file();
+    assert_eq!(file["version"], 1);
+    assert_eq!(file["name"], "g");
+    let text = std::fs::read_to_string(env.graph_file()).unwrap();
+    assert!(text.starts_with("{\n  \"version\": 1,"), "{text}");
+
+    assert!(env.fails(&["init", "g"]).contains("already exists"));
+}
+
+#[test]
+fn graphs_lists_graph_files_by_name() {
+    let env = Env::new();
+    env.run(&["init", "other"]);
+    assert_eq!(env.json(&["graphs"]), serde_json::json!(["g", "other"]));
+}
+
+#[test]
+fn graphs_on_a_missing_directory_is_empty() {
+    let env = Env::empty();
+    let home = env.home.path().join("not-yet");
+    let out = env
+        .tg()
+        .env("TG_HOME", &home)
+        .args(["--json", "graphs"])
+        .assert()
+        .success();
+    assert_eq!(
+        String::from_utf8_lossy(&out.get_output().stdout).trim(),
+        "[]"
+    );
+}
+
+#[test]
+fn a_command_without_a_graph_names_both_ways_to_pick_one() {
+    let env = Env::new();
+    env.tg()
+        .env_remove("TG_GRAPH")
+        .arg("list")
+        .assert()
+        .failure()
+        .stderr(contains("--graph <name> or set TG_GRAPH"));
+}
+
+#[test]
+fn invalid_graph_names_are_rejected_before_touching_the_disk() {
+    let env = Env::empty();
+    for bad in ["../x", "a/b", ".hidden", "a.b"] {
+        env.tg()
+            .args(["init", bad])
+            .assert()
+            .failure()
+            .stderr(contains("invalid graph name"));
+        env.tg()
+            .args(["--graph", bad, "list"])
+            .assert()
+            .failure()
+            .stderr(contains("invalid graph name"));
+    }
+    assert!(!env.home.path().parent().unwrap().join("x.json").exists());
+    assert_eq!(std::fs::read_dir(env.home.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn invalid_task_ids_are_rejected() {
+    let env = Env::new();
+    for bad in ["../x", "a b", "_a", "x.y"] {
+        assert!(
+            env.fails(&["add", bad, "title"])
+                .contains("invalid task ID"),
+            "{bad}"
+        );
+    }
+    assert_eq!(env.file()["tasks"], serde_json::json!([]));
+}
+
+#[test]
+fn add_refuses_a_duplicate_id_and_an_unknown_dep() {
+    let env = Env::new();
+    env.run(&["add", "A", "first"]);
+    assert!(env.fails(&["add", "A", "again"]).contains("already exists"));
+    assert!(
+        env.fails(&["add", "B", "second", "--dep", "Z"])
+            .contains("dependency Z")
+    );
+    assert_eq!(Env::ids(&env.file()["tasks"]), ["A"]);
+}
+
+#[test]
+fn errors_under_json_are_a_json_object_on_stderr() {
+    let env = Env::new();
+    let out = env.tg().args(["--json", "show", "nope"]).assert().failure();
+    let err: serde_json::Value = serde_json::from_slice(&out.get_output().stderr).unwrap();
+    assert!(err["error"].as_str().unwrap().contains("no task nope"));
+    assert!(out.get_output().stdout.is_empty());
+}
+
+#[test]
+fn tasks_are_stored_sorted_by_id() {
+    let env = Env::new();
+    env.run(&["add", "c", "third"]);
+    env.run(&["add", "a", "first"]);
+    env.run(&["add", "b", "second", "--dep", "c", "--dep", "a"]);
+    let file = env.file();
+    assert_eq!(Env::ids(&file["tasks"]), ["a", "b", "c"]);
+    assert_eq!(file["tasks"][1]["deps"], serde_json::json!(["a", "c"]));
+}
+
+#[test]
+fn list_filters_by_state_and_repo() {
+    let env = Env::new();
+    env.run(&["add", "A", "one", "--repo", "web"]);
+    env.run(&["add", "B", "two", "--repo", "api"]);
+    assert_eq!(Env::ids(&env.json(&["list", "--repo", "api"])), ["B"]);
+    assert_eq!(
+        Env::ids(&env.json(&["list", "--state", "todo"])),
+        ["A", "B"]
+    );
+    assert_eq!(
+        Env::ids(&env.json(&["list", "--state", "done"])),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn show_includes_dependents() {
+    let env = Env::new();
+    env.run(&["add", "A", "base"]);
+    env.run(&["add", "B", "uses A", "--dep", "A"]);
+    let shown = env.json(&["show", "A"]);
+    assert_eq!(shown["dependents"], serde_json::json!(["B"]));
+    env.tg()
+        .args(["show", "A"])
+        .assert()
+        .success()
+        .stdout(contains("dependents B"));
+}
+
+#[test]
+fn a_saved_graph_is_byte_stable_when_saved_again_unchanged() {
+    let env = Env::new();
+    env.run(&["add", "b", "second \"quoted\" ✓"]);
+    env.run(&["add", "a", "first", "--repo", "r", "--owner", "o"]);
+    let before = std::fs::read(env.graph_file()).unwrap();
+
+    let store = Store::new(env.home.path());
+    store.update("g", |_| Ok(())).unwrap();
+    let after = std::fs::read(env.graph_file()).unwrap();
+    assert_eq!(
+        String::from_utf8(before).unwrap(),
+        String::from_utf8(after).unwrap()
+    );
+}
+
+#[test]
+fn concurrent_adds_all_land() {
+    let env = Env::new();
+    let children: Vec<_> = (0..20)
+        .map(|i| {
+            std::process::Command::new(env!("CARGO_BIN_EXE_tg"))
+                .env("TG_HOME", env.home.path())
+                .env("TG_GRAPH", "g")
+                .args(["add", &format!("T{i:02}"), &format!("task {i}")])
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for mut child in children {
+        assert!(child.wait().unwrap().success());
+    }
+    assert_eq!(env.file()["tasks"].as_array().unwrap().len(), 20);
+}
