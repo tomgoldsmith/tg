@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use crate::model::{Graph, Task};
+use crate::model::{Decision, Graph, Task};
 
 const TITLE_WIDTH: usize = 48;
 const SHORT_HEAD: usize = 7;
@@ -90,6 +90,26 @@ pub fn blocked_table(blocked: &[(&Task, Vec<&Task>)]) -> String {
         })
         .collect();
     table(&["ID", "STATE", "TITLE", "WAITING ON"], &rows)
+}
+
+pub fn decision_table(decisions: &[Decision]) -> String {
+    let rows: Vec<Vec<String>> = decisions
+        .iter()
+        .map(|d| {
+            let by = match &d.ruled_by {
+                Some(ruler) => format!("{}, ruled by {ruler}", d.by),
+                None => d.by.clone(),
+            };
+            vec![
+                d.id.clone(),
+                d.status.as_str().to_owned(),
+                by,
+                d.tasks.join(","),
+                d.text.clone(),
+            ]
+        })
+        .collect();
+    table(&["ID", "STATUS", "BY", "TASKS", "TEXT"], &rows)
 }
 
 pub fn task_detail(graph: &Graph, task: &Task) -> String {

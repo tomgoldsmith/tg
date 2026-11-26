@@ -8,7 +8,7 @@ use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
 use cli::{Changes, Cli, Command, DepAction, Field, GraphFormat};
-use model::{Graph, Note, Task, validate_name};
+use model::{Decision, DecisionStatus, Graph, Note, Task, validate_name};
 use store::Store;
 
 /// What a command prints: `json` under `--json`, `human` otherwise.
@@ -306,6 +306,64 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
                 GraphFormat::Dot => ("dot", ops::dot(&graph)),
             };
             Ok(Output::new(json!({ "format": label, "text": text }), text))
+        }
+        Command::Decide {
+            text,
+            by,
+            default,
+            tasks,
+        } => {
+            let decision = store.update(name, |graph| {
+                for id in &tasks {
+                    graph.task(id)?;
+                }
+                let mut tasks = tasks;
+                tasks.sort();
+                tasks.dedup();
+                let decision = Decision {
+                    id: graph.next_decision_id(),
+                    at: model::now(),
+                    by,
+                    text,
+                    status: if default {
+                        DecisionStatus::LiveDefault
+                    } else {
+                        DecisionStatus::Ruled
+                    },
+                    tasks,
+                    ruled_at: None,
+                    ruled_by: None,
+                };
+                graph.decisions.push(decision.clone());
+                Ok(decision)
+            })?;
+            let human = format!("recorded {} ({})", decision.id, decision.status.as_str());
+            Ok(Output::new(to_json(&decision), human))
+        }
+        Command::Decisions => {
+            let graph = store.read(name)?;
+            let human = if graph.decisions.is_empty() {
+                "no decisions".to_owned()
+            } else {
+                render::decision_table(&graph.decisions)
+            };
+            Ok(Output::new(to_json(&graph.decisions), human))
+        }
+        Command::Rule { id, by } => {
+            let decision = store.update(name, |graph| {
+                let decision = graph.decision_mut(&id)?;
+                if decision.status == DecisionStatus::Ruled {
+                    bail!("{id} is already a ruling");
+                }
+                decision.status = DecisionStatus::Ruled;
+                decision.ruled_at = Some(model::now());
+                decision.ruled_by = Some(by);
+                Ok(decision.clone())
+            })?;
+            Ok(Output::new(
+                to_json(&decision),
+                format!("{id} is now ruled"),
+            ))
         }
     }
 }

@@ -151,6 +151,16 @@ fn a_saved_graph_is_byte_stable_when_saved_again_unchanged() {
     let env = Env::new();
     env.run(&["add", "b", "second \"quoted\" ✓"]);
     env.run(&["add", "a", "first", "--repo", "r", "--owner", "o"]);
+    env.run(&["note", "a", "a note", "--by", "em"]);
+    env.run(&[
+        "decide",
+        "ship it",
+        "--by",
+        "em",
+        "--default",
+        "--task",
+        "a",
+    ]);
     let before = std::fs::read(env.graph_file()).unwrap();
 
     let store = Store::new(env.home.path());

@@ -95,6 +95,31 @@ pub enum Command {
         #[arg(long, value_enum, default_value_t = GraphFormat::Mermaid)]
         format: GraphFormat,
     },
+
+    /// Record a decision
+    Decide {
+        text: String,
+        /// Who made it
+        #[arg(long)]
+        by: String,
+        /// Record it as a live default that stands until someone rules on it
+        #[arg(long)]
+        default: bool,
+        /// A task the decision affects; repeat for several
+        #[arg(long = "task", value_name = "ID")]
+        tasks: Vec<String>,
+    },
+
+    /// List decisions
+    Decisions,
+
+    /// Turn a live default into a ruling
+    Rule {
+        id: String,
+        /// Who ruled
+        #[arg(long)]
+        by: String,
+    },
 }
 
 #[derive(Debug, Args)]

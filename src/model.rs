@@ -48,6 +48,8 @@ pub struct Decision {
     pub text: String,
     pub status: DecisionStatus,
     pub tasks: Vec<String>,
+    pub ruled_at: Option<String>,
+    pub ruled_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
@@ -173,6 +175,26 @@ impl Graph {
         for task in &mut self.tasks {
             task.deps.sort();
             task.deps.dedup();
+        }
+    }
+}
+
+impl Graph {
+    pub fn next_decision_id(&self) -> String {
+        let last = self
+            .decisions
+            .iter()
+            .filter_map(|d| d.id.strip_prefix('D')?.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0);
+        format!("D{}", last + 1)
+    }
+
+    pub fn decision_mut(&mut self, id: &str) -> Result<&mut Decision> {
+        let name = self.name.clone();
+        match self.decisions.iter_mut().find(|d| d.id == id) {
+            Some(decision) => Ok(decision),
+            None => bail!("no decision {id} in graph {name}"),
         }
     }
 }
