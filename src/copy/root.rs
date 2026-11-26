@@ -43,7 +43,11 @@ fn same_place_in_worktree(book_root: &Path, cwd: &Path) -> Option<PathBuf> {
     }
     let inside = book_root.canonicalize().ok()?;
     let relative = inside.strip_prefix(&book_top).ok()?;
-    let root = cwd_top.join(relative);
+    let root = if relative.as_os_str().is_empty() {
+        cwd_top
+    } else {
+        cwd_top.join(relative)
+    };
     root.is_dir().then_some(root)
 }
 

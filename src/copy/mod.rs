@@ -321,6 +321,7 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
             for entry in book.entries.iter().filter(|e| e.status == Status::Approved) {
                 let new_text = approved_text(entry)?;
                 let check = check::check(&root, &entry.file, &entry.text);
+                let new_check = check::check(&root, &entry.file, new_text);
                 json.push(json!({
                     "id": entry.id,
                     "file": entry.file,
@@ -331,8 +332,14 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
                     "text": entry.text,
                     "new_text": new_text,
                     "check": to_json(&check),
+                    "new_check": to_json(&new_check),
                 }));
-                items.push((entry, new_text, check));
+                items.push(render::PendingItem {
+                    entry,
+                    new_text,
+                    check,
+                    new_check,
+                });
             }
             let human = if items.is_empty() {
                 "no approved entries".to_owned()

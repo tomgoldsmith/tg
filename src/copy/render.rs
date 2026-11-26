@@ -139,18 +139,27 @@ pub fn check_table(checked: &[(&Entry, Check)]) -> String {
     table(&["ID", "FILE", "RESULT"], &rows)
 }
 
+/// An approved entry with its new wording and the checks of its current and new text.
+pub struct PendingItem<'a> {
+    pub entry: &'a Entry,
+    pub new_text: &'a str,
+    pub check: Check,
+    pub new_check: Check,
+}
+
 /// Each approved entry as a block holding its full current and new wording.
-pub fn pending(items: &[(&Entry, &str, Check)]) -> String {
+pub fn pending(items: &[PendingItem]) -> String {
     let blocks: Vec<String> = items
         .iter()
-        .map(|(entry, new_text, check)| {
+        .map(|item| {
             format!(
-                "{}  {}  {}\n  text  {}\n  new   {}",
-                entry.id,
-                one_line(&entry.file),
-                check_summary(check),
-                indented(&entry.text, 8),
-                indented(new_text, 8)
+                "{}  {}  {}\n  new: {}\n  text  {}\n  new   {}",
+                item.entry.id,
+                one_line(&item.entry.file),
+                check_summary(&item.check),
+                check_summary(&item.new_check),
+                indented(&item.entry.text, 8),
+                indented(item.new_text, 8)
             )
         })
         .collect();

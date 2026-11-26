@@ -159,7 +159,7 @@ The workflow:
 
 1. **Capture.** `tg copy add` records a string as it is in the code now, with the file that holds it, what kind of copy it is and who reads it. It starts as `draft`.
 2. **Iterate.** `tg copy propose` adds numbered proposals (`proposed`); `tg copy approve` picks one (`approved`) and `tg copy keep` decides the current wording stays (`kept`). `tg copy reopen` takes either decision back. None of this touches the code.
-3. **Apply in one pass.** `tg copy pending` is the worklist: every approved entry with its file, its current text, the new text and where the current text is in the file. The engineer edits the code and the tests that assert the strings, commits once, and runs `tg copy applied <ID> --sha <commit>` for each entry. `applied` checks the file first, then makes the new text the entry's current text (`applied`).
+3. **Apply in one pass.** `tg copy pending` is the worklist: every approved entry with its file, its current text, the new text and where each of them is in the file. The engineer edits the code and the tests that assert the strings, commits once, and runs `tg copy applied <ID> --sha <commit>` for each entry. Run from the engineer's worktree, `pending` shows each edited entry's current text `missing` and its new text `found` before anyone runs `applied`. `applied` checks the file first, then makes the new text the entry's current text (`applied`).
 
 ### Where books live
 
@@ -199,7 +199,7 @@ Write the parts of a string the code fills in as `{name}` tokens: `This email wo
 | `tg copy list [--status S]... [--audience A] [--kind K] [--task T] [--file F]` | Table of ID, status, audience, kind, current text and, for an approved or proposed entry, the approved or latest proposed text, each cut to 40 characters |
 | `tg copy show <ID>` | Everything about one entry, with every proposal; `*` marks the approved one |
 | `tg copy check [<ID>...] [--root P]` | Look for the current text in `root/file` for every entry not yet applied, or the IDs given. Reports `found` (exactly once), `missing` or `multiple(n)`, with line numbers. When it is missing and the root is in a git repo, it searches the repo with `git grep -F` on the longest run of wording without a placeholder or whitespace, tracked files and untracked ones that are not ignored (with `grep.fullName`, `grep.fallbackToNoIndex` and colour pinned, so your git config does not change the result), confirms each hit with the full match and lists the candidates as `file:line`, so `set --file` can fix the entry. Exits 0 whatever it finds |
-| `tg copy pending [--root P]` | Approved entries with their new text and the same check: the worklist for applying them |
+| `tg copy pending [--root P]` | Approved entries with their new text: the worklist for applying them. Each gets the same check for its current text, and a `new:` line with the same check for the new text |
 | `tg copy applied <ID> --sha SHA [--force] [--root P]` | Record an approved entry as applied. Refuses, and names the root it read and what it found, unless the new text is in `root/file` exactly once and the old text is gone from it, apart from matches contained in a match of the new text (so `Save` → `Save changes` passes, while `Save your changes` → `Save` does not until the old wording is gone); `--force` records it anyway. Then makes the new text the current `text`, sets `applied` and records the sha and time |
 | `tg copy rm <ID>` | Remove an entry |
 
@@ -261,7 +261,7 @@ Other commands:
 | `init` | The new book: `{ "created_at", "entries": [], "name", "root", "version": 1 }` |
 | `books` | `["web"]` |
 | `check` | An array of `{ "check", "file", "id", "root", "text" }`, where `root` is the directory the file was read from |
-| `pending` | An array of `{ "audience", "check", "file", "id", "kind", "new_text", "root", "task", "text" }`, where `check` is the result for the current `text` |
+| `pending` | An array of `{ "audience", "check", "file", "id", "kind", "new_check", "new_text", "root", "task", "text" }`, where `check` is the result for the current `text` and `new_check` the result for `new_text`, both shaped like a check result |
 | `applied` | The entry, with `"root"` added: the directory the file was read from |
 | `rm` | `{ "removed": <entry> }` |
 

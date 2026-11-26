@@ -1014,6 +1014,68 @@ fn check_pending_and_applied_read_the_worktree_they_run_in() {
 }
 
 #[test]
+fn pending_in_a_worktree_checks_the_old_and_new_text_under_a_top_level_root() {
+    let env = Env::new();
+    let main = env.root();
+    git(&main, &["init", "-q"]);
+    env.write("src/a.tsx", "<Button>Save</Button>\n<p>Upload a file</p>\n");
+    commit_all(&main, "start");
+    env.add("SAVE", "Save", "src/a.tsx");
+    env.add("UPLOAD", "Upload a file", "src/a.tsx");
+    approve(&env, "SAVE", "Store");
+    approve(&env, "UPLOAD", "Add a document");
+
+    let holder = tempfile::tempdir().unwrap();
+    let wt = holder.path().join("wt");
+    git(
+        &main,
+        &["worktree", "add", "-q", "-b", "copy", wt.to_str().unwrap()],
+    );
+    std::fs::write(
+        wt.join("src/a.tsx"),
+        "<Button>Save</Button>\n<p>Add a document</p>\n",
+    )
+    .unwrap();
+    commit_all(&wt, "apply UPLOAD");
+    let wt_root = wt.canonicalize().unwrap();
+    let in_wt = || {
+        let mut cmd = env.tg();
+        cmd.current_dir(&wt);
+        cmd
+    };
+
+    let out = in_wt()
+        .args(["--json", "copy", "pending"])
+        .assert()
+        .success();
+    let pending: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(ids(&pending), ["SAVE", "UPLOAD"]);
+    assert_eq!(pending[0]["root"], wt_root.to_str().unwrap());
+    assert_eq!(pending[0]["check"]["result"], "found");
+    assert_eq!(pending[0]["new_check"]["result"], "missing");
+    assert_eq!(pending[1]["check"]["result"], "missing");
+    assert_eq!(pending[1]["new_check"]["result"], "found");
+    assert_eq!(pending[1]["new_check"]["lines"], json!([2]));
+
+    let out = in_wt().args(["copy", "pending"]).assert().success();
+    assert_eq!(
+        String::from_utf8_lossy(&out.get_output().stdout),
+        format!(
+            "root {}\n\n\
+             SAVE  src/a.tsx  found (line 1)\n  \
+             new: missing; not elsewhere in the repo\n  \
+             text  Save\n  \
+             new   Store\n\n\
+             UPLOAD  src/a.tsx  missing; not elsewhere in the repo\n  \
+             new: found (line 2)\n  \
+             text  Upload a file\n  \
+             new   Add a document\n",
+            wt_root.display()
+        )
+    );
+}
+
+#[test]
 fn root_flag_overrides_and_must_be_a_directory() {
     let env = Env::new();
     let elsewhere = tempfile::tempdir().unwrap();
