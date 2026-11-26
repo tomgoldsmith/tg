@@ -275,3 +275,33 @@ fn a_temp_file_left_by_a_crash_is_replaced() {
     assert!(!tmp.exists());
     assert_eq!(Env::ids(&env.file()["tasks"]), ["A"]);
 }
+
+#[test]
+fn a_reader_that_stops_early_gets_no_panic() {
+    let env = Env::new();
+    Store::new(env.home.path())
+        .update("g", |graph| {
+            for i in 0..3000 {
+                let task = tg::model::Task::new(&format!("T{i:04}"), &"x".repeat(200));
+                graph.tasks.push(task);
+            }
+            Ok(())
+        })
+        .unwrap();
+    for args in [&["list"][..], &["--json", "list"]] {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_tg"))
+            .env("TG_HOME", env.home.path())
+            .env("TG_GRAPH", "g")
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut first = [0u8; 1];
+        std::io::Read::read_exact(child.stdout.as_mut().unwrap(), &mut first).unwrap();
+        drop(child.stdout.take());
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{args:?}");
+        assert!(out.status.success(), "{args:?}");
+    }
+}

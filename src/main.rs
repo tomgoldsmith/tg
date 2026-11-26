@@ -1,3 +1,4 @@
+use std::io::{self, Write};
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -31,20 +32,27 @@ fn main() -> ExitCode {
         Err(e) => e.exit(),
     };
     let json = cli.json;
-    match tg::run(cli) {
-        Ok(out) => {
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&out.json).expect("a Value always serializes")
-                );
-            } else if !out.human.is_empty() {
-                println!("{}", out.human);
-            }
-            ExitCode::SUCCESS
-        }
+    let out = match tg::run(cli) {
+        Ok(out) => out,
         Err(e) => {
             report_error(json, &format!("{e:#}"));
+            return ExitCode::FAILURE;
+        }
+    };
+    let text = if json {
+        serde_json::to_string_pretty(&out.json).expect("a Value always serializes")
+    } else {
+        out.human
+    };
+    if text.is_empty() {
+        return ExitCode::SUCCESS;
+    }
+    match writeln!(io::stdout().lock(), "{text}") {
+        Ok(()) => ExitCode::SUCCESS,
+        // The reader went away, as `tg list | head -1` does; nothing is left to tell it.
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(e) => {
+            report_error(json, &format!("cannot write to stdout: {e}"));
             ExitCode::FAILURE
         }
     }

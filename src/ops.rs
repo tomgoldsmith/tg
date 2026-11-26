@@ -125,7 +125,10 @@ pub fn mermaid(graph: &Graph) -> String {
     let node = |id: &str| graph.tasks.iter().position(|t| t.id == id);
     let mut out = String::from("flowchart TD\n");
     for (i, task) in graph.tasks.iter().enumerate() {
-        let text = label(task).replace('"', "#quot;");
+        let text = label(task)
+            .replace('"', "#quot;")
+            .replace("\r\n", "<br>")
+            .replace(['\r', '\n'], "<br>");
         let _ = writeln!(out, "  n{i}[\"{text}\"]");
     }
     for (i, task) in graph.tasks.iter().enumerate() {
@@ -138,7 +141,12 @@ pub fn mermaid(graph: &Graph) -> String {
 }
 
 fn dot_string(text: &str) -> String {
-    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+    let escaped = text
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace("\r\n", "\\n")
+        .replace(['\r', '\n'], "\\n");
+    format!("\"{escaped}\"")
 }
 
 /// A Graphviz digraph; an edge points from a dep to the task that waits for it.
@@ -203,6 +211,15 @@ mod tests {
     fn a_diamond_is_not_a_cycle() {
         let g = graph(&[("A", &[]), ("B", &["A"]), ("C", &["A"]), ("D", &["B"])]);
         assert_eq!(cycle_path(&g, "D", "C"), None);
+    }
+
+    #[test]
+    fn line_breaks_in_titles_are_escaped_in_mermaid_and_dot() {
+        let mut g = graph(&[("A", &[])]);
+        g.tasks[0].title = "one\ntwo\r\nthree".into();
+        assert!(mermaid(&g).contains("n0[\"A: one<br>two<br>three [todo]\"]"));
+        assert!(dot(&g).contains("[label=\"A: one\\ntwo\\nthree [todo]\"];"));
+        assert_eq!(dot(&g).lines().count(), 3);
     }
 
     #[test]

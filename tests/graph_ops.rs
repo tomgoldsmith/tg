@@ -256,6 +256,23 @@ fn graph_draws_dep_to_dependent_edges_with_state_labels() {
 }
 
 #[test]
+fn line_breaks_in_titles_and_notes_stay_on_one_line_of_the_table() {
+    let env = Env::new();
+    env.run(&["add", "A", "first\nsecond"]);
+    env.run(&["note", "A", "line one\r\nline two", "--by", "em"]);
+    let list = env.tg().arg("list").assert().success();
+    let list = String::from_utf8_lossy(&list.get_output().stdout).into_owned();
+    assert_eq!(list.lines().count(), 2, "{list}");
+    assert!(list.contains("first second"), "{list}");
+
+    let show = env.tg().args(["show", "A"]).assert().success();
+    let show = String::from_utf8_lossy(&show.get_output().stdout).into_owned();
+    assert!(show.starts_with("A  first second\n"), "{show}");
+    assert!(show.contains(" em: line one line two\n"), "{show}");
+    assert_eq!(env.file()["tasks"][0]["title"], "first\nsecond");
+}
+
+#[test]
 fn concurrent_sets_and_notes_all_land() {
     let env = Env::new();
     for i in 0..10 {

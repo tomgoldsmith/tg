@@ -13,9 +13,15 @@ pub fn short_head(head: &str) -> &str {
     }
 }
 
+/// `text` with each line break replaced by a space, so one value keeps to one line of a table.
+fn one_line(text: &str) -> String {
+    text.replace("\r\n", " ").replace(['\r', '\n'], " ")
+}
+
 fn truncate(text: &str, width: usize) -> String {
+    let text = one_line(text);
     if text.chars().count() <= width {
-        return text.to_owned();
+        return text;
     }
     let mut out: String = text.chars().take(width - 1).collect();
     out.push('…');
@@ -114,7 +120,7 @@ pub fn decision_table(decisions: &[Decision]) -> String {
                 d.status.as_str().to_owned(),
                 by,
                 d.tasks.join(","),
-                d.text.clone(),
+                one_line(&d.text),
             ]
         })
         .collect();
@@ -122,7 +128,7 @@ pub fn decision_table(decisions: &[Decision]) -> String {
 }
 
 pub fn task_detail(graph: &Graph, task: &Task) -> String {
-    let mut out = format!("{}  {}\n", task.id, task.title);
+    let mut out = format!("{}  {}\n", task.id, one_line(&task.title));
     let mut field = |label: &str, value: Option<String>| {
         if let Some(value) = value {
             let _ = writeln!(out, "  {label:<11}{value}");
@@ -159,7 +165,7 @@ pub fn task_detail(graph: &Graph, task: &Task) -> String {
                 .as_deref()
                 .map(|b| format!(" {b}"))
                 .unwrap_or_default();
-            let _ = writeln!(out, "    {}{by}: {}", note.at, note.text);
+            let _ = writeln!(out, "    {}{by}: {}", note.at, one_line(&note.text));
         }
     }
     out.pop();

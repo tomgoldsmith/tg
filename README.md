@@ -60,6 +60,8 @@ tg graph > billing.mmd
 
 States: `todo`, `in_progress`, `review`, `blocked`, `done`, `dropped`. A `done` or `dropped` dep no longer holds anything up.
 
+Line breaks in titles and notes print as spaces in the tables; `tg graph` keeps them as `<br>` in Mermaid labels and `\n` in dot labels. If stdout closes early, as in `tg list | head -1`, `tg` stops quietly and exits 0.
+
 ## JSON output
 
 With `--json`, stdout carries one JSON value. Every optional field is present, as `null` when unset. Timestamps are RFC 3339 UTC to the second. Keys print in alphabetical order.
