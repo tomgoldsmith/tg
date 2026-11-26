@@ -64,7 +64,9 @@ pub struct App {
     graph: Graph,
     order: Vec<String>,
     ready: BTreeSet<String>,
+    /// The task last chosen in the list, kept while a filter or reload hides it.
     selected: Option<String>,
+    /// The row the chosen task was last shown on; the list shows this row while it is hidden.
     selected_row: usize,
     decision_row: usize,
     pub tab: Tab,
@@ -76,6 +78,7 @@ pub struct App {
     pub show_help: bool,
     pub loaded: String,
     pub error: Option<String>,
+    /// The task last chosen in the chart, kept while `d` or a reload hides it.
     chart_selected: Option<String>,
     pub hide_finished: bool,
     /// Set while drawing, so key handling can lay the chart out at the width on screen.
@@ -111,14 +114,21 @@ impl App {
         app
     }
 
-    /// Points the stored selections at the tasks actually shown, so neither holds an ID that
-    /// is filtered out or gone.
+    /// Takes each selection from the screen when none was chosen yet, and remembers the list
+    /// row the chosen task is on while it is shown. Only a move key changes the choice.
     fn sync_selections(&mut self) {
-        match self.selected_index() {
-            Some(row) => self.select_row(row),
-            None => self.selected = None,
+        if let Some(row) = self.selected_index() {
+            let shown = self.visible()[row].id.clone();
+            if self.selected.is_none() {
+                self.selected = Some(shown.clone());
+            }
+            if self.selected.as_deref() == Some(shown.as_str()) {
+                self.selected_row = row;
+            }
         }
-        self.chart_selected = self.chart_selected_id();
+        if self.chart_selected.is_none() {
+            self.chart_selected = self.chart_selected_id();
+        }
     }
 
     fn set_graph(&mut self, graph: Graph) {
@@ -127,9 +137,9 @@ impl App {
         self.graph = graph;
     }
 
-    /// Swaps in a re-read graph. Each selection stays on its task while that task is shown;
-    /// when it is gone, the list selection moves to whatever task is now on the same row, and
-    /// the chart selection to the first box.
+    /// Swaps in a re-read graph. Each selection stays on the task last chosen. When it is not
+    /// shown, the list shows the task now on its row and the chart its first box, and the
+    /// chosen task is selected again once it is shown.
     pub fn reloaded(&mut self, graph: Graph, clock: String) {
         self.set_graph(graph);
         self.sync_selections();
@@ -426,9 +436,8 @@ impl App {
     }
 
     fn on_filter_key(&mut self, key: KeyEvent) {
-        let chord = key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let chord = key.modifiers.contains(KeyModifiers::CONTROL)
+            != key.modifiers.contains(KeyModifiers::ALT);
         match key.code {
             KeyCode::Char(_) if chord => {}
             KeyCode::Esc => {

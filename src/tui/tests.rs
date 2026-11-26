@@ -780,3 +780,73 @@ fn a_box_exit_is_bright_when_any_of_its_edges_is_on_the_chain() {
         "migrate to api is on the chain, migrate to cms is not"
     );
 }
+
+#[test]
+fn the_chosen_task_comes_back_when_esc_clears_the_filter_that_hid_it() {
+    let mut app = App::new(diamond(), "t".into());
+    press(&mut app, &[KeyCode::Char('j'), KeyCode::Char('j')]);
+    assert_eq!(app.selected_task().unwrap().id, "cms");
+    press(
+        &mut app,
+        &[
+            KeyCode::Char('/'),
+            KeyCode::Char('e'),
+            KeyCode::Char('n'),
+            KeyCode::Char('d'),
+        ],
+    );
+    assert_ne!(
+        app.selected_task().unwrap().id,
+        "cms",
+        "cms is filtered out"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(app.selected_task().unwrap().id, "cms");
+}
+
+#[test]
+fn d_twice_in_the_chart_returns_to_the_chosen_task() {
+    let mut graph = diamond();
+    graph.tasks[1].state = State::Done;
+    let mut app = App::new(graph, "t".into());
+    press(
+        &mut app,
+        &[KeyCode::Tab, KeyCode::Char('j'), KeyCode::Char('l')],
+    );
+    assert_eq!(app.chart_selected_id().as_deref(), Some("cms"));
+    press(&mut app, &[KeyCode::Char('d')]);
+    assert_eq!(
+        app.chart_selected_id().as_deref(),
+        Some("api"),
+        "first box while cms is hidden"
+    );
+    press(&mut app, &[KeyCode::Char('d')]);
+    assert_eq!(app.chart_selected_id().as_deref(), Some("cms"));
+}
+
+#[test]
+fn a_reload_that_brings_the_chosen_task_back_selects_it_again() {
+    let mut app = App::new(diamond(), "t".into());
+    press(&mut app, &[KeyCode::Char('j'), KeyCode::Char('j')]);
+    app.chart_select("cms");
+    let mut without = diamond();
+    without.tasks.retain(|t| t.id != "cms");
+    app.reloaded(without, "t".into());
+    assert_ne!(app.selected_task().unwrap().id, "cms");
+    assert_ne!(app.chart_selected_id().as_deref(), Some("cms"));
+
+    app.reloaded(diamond(), "t".into());
+    assert_eq!(app.selected_task().unwrap().id, "cms");
+    assert_eq!(app.chart_selected_id().as_deref(), Some("cms"));
+}
+
+#[test]
+fn altgr_characters_type_into_the_filter() {
+    let mut app = App::new(diamond(), "t".into());
+    press(&mut app, &[KeyCode::Char('/')]);
+    app.on_key(KeyEvent::new(
+        KeyCode::Char('@'),
+        KeyModifiers::CONTROL | KeyModifiers::ALT,
+    ));
+    assert_eq!(app.text_filter, "@");
+}
