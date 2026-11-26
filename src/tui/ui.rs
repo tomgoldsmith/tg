@@ -203,7 +203,14 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
                 " · j/k move · f status · a audience · p pending only · / filter · Esc clear filters · c check"
             }
         };
-        Line::from(format!("{common}{keys}")).dim()
+        let keys = Span::from(format!("{common}{keys}")).dim();
+        match &app.note {
+            Some(note) => Line::from(vec![
+                Span::from(format!(" {note} ·")).fg(Color::Yellow),
+                keys,
+            ]),
+            None => Line::from(keys),
+        }
     };
     frame.render_widget(line, area);
 }

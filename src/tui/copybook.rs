@@ -5,7 +5,7 @@ use ratatui::crossterm::event::KeyCode;
 
 use crate::copy::check::{self, Check};
 use crate::copy::model::{Audience, Book, Entry, Proposal, Status};
-use crate::copy::root;
+use crate::copy::root::{self, FilesRoot};
 
 /// The order `f` steps through after "all": the order an entry moves through them.
 pub const STATUS_ORDER: [Status; 5] = [
@@ -21,7 +21,7 @@ const AUDIENCES: [Audience; 2] = [Audience::Customer, Audience::Staff];
 /// What `c` found, with the root it read the file from, or why no root could be used.
 #[derive(Debug)]
 pub enum CheckRun {
-    Done { root: PathBuf, check: Check },
+    Done { root: FilesRoot, check: Check },
     NoRoot(String),
 }
 
@@ -222,7 +222,7 @@ impl Copybook {
             source.cwd.as_deref(),
         ) {
             Ok(root) => CheckRun::Done {
-                check: check::check(&root, &entry.file, &entry.text),
+                check: check::check(&root.path, &entry.file, &entry.text),
                 root,
             },
             Err(error) => CheckRun::NoRoot(format!("{error:#}")),

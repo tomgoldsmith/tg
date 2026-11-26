@@ -146,6 +146,13 @@ pub fn run(cli: Cli) -> Result<Output> {
             bail!("the argument '--json' cannot be used with 'tg view': the viewer is interactive")
         }
         Command::View { book } => {
+            let book = match book {
+                Some(name) => tui::BookChoice::Flag(name),
+                None => std::env::var("TG_BOOK")
+                    .ok()
+                    .filter(|name| !name.is_empty())
+                    .map_or(tui::BookChoice::None, tui::BookChoice::Env),
+            };
             tui::run(&store, cli.graph, book).map(|()| Output::new(Value::Null, ""))
         }
         Command::Copy { book, action } => copy::run(book, action),

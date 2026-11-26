@@ -69,6 +69,8 @@ pub struct App {
     pub show_help: bool,
     pub loaded: String,
     pub error: Option<String>,
+    /// Shown in the status line while no error is.
+    pub note: Option<String>,
     /// The task last chosen in the chart, kept while `d` or a reload hides it.
     chart_selected: Option<String>,
     pub hide_finished: bool,
@@ -97,6 +99,7 @@ impl App {
             show_help: false,
             loaded: format!("loaded {clock}"),
             error: None,
+            note: None,
             chart_selected: None,
             hide_finished: false,
             chart_width: Cell::new(DEFAULT_CHART_WIDTH),

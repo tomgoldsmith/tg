@@ -124,8 +124,9 @@ pub enum Command {
 
     /// Browse a graph, a copybook or both in a read-only terminal viewer that reloads as the files change
     View {
-        /// Copybook to show in a Copy tab; stored at $TG_HOME/<book>.copy.json
-        #[arg(long, env = "TG_BOOK")]
+        /// Copybook to show in a Copy tab; stored at $TG_HOME/<book>.copy.json. Defaults to
+        /// TG_BOOK, which is skipped with a note when it names no book
+        #[arg(long)]
         book: Option<String>,
     },
 

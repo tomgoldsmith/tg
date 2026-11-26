@@ -860,3 +860,47 @@ fn altgr_characters_type_into_the_filter() {
     ));
     assert_eq!(app.text_filter, "@");
 }
+
+#[test]
+fn tg_book_naming_no_book_is_noted_while_book_naming_none_fails() {
+    use crate::copy::BookStore;
+    use crate::copy::model::Book;
+    use crate::tui::{BookChoice, open_book};
+
+    let home = tempfile::tempdir().unwrap();
+    let books = BookStore::new(home.path());
+    let (book, note) = open_book(&books, BookChoice::Env("web".into())).unwrap();
+    assert!(book.is_none());
+    assert_eq!(note.as_deref(), Some("TG_BOOK names no book web"));
+    let Err(error) = open_book(&books, BookChoice::Flag("web".into())) else {
+        panic!("--book naming no book opened");
+    };
+    assert!(format!("{error:#}").contains("no book web"), "{error:#}");
+
+    books.create_new(Book::new("web", "/r")).unwrap();
+    let (book, note) = open_book(&books, BookChoice::Env("web".into())).unwrap();
+    assert_eq!(book.map(|(_, b)| b.name), Some("web".to_owned()));
+    assert_eq!(note, None);
+}
+
+#[test]
+fn tg_book_never_stops_the_graph_picker_while_book_does() {
+    use crate::tui::{BookChoice, picks_graph};
+
+    assert!(picks_graph(false, &BookChoice::None));
+    assert!(picks_graph(false, &BookChoice::Env("web".into())));
+    assert!(!picks_graph(false, &BookChoice::Flag("web".into())));
+    assert!(!picks_graph(true, &BookChoice::Env("web".into())));
+    assert!(!picks_graph(true, &BookChoice::None));
+}
+
+#[test]
+fn the_status_line_shows_a_note_beside_the_keys() {
+    let mut app = App::new(diamond(), "t".into());
+    app.note = Some("TG_BOOK names no book web".into());
+    let status = screen(&app).last().unwrap().clone();
+    assert!(
+        status.contains("TG_BOOK names no book web · q quit"),
+        "{status}"
+    );
+}

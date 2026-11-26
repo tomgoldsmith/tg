@@ -406,7 +406,7 @@ fn git(dir: &std::path::Path, args: &[&str]) {
 
 fn checked_root(app: &App, id: &str) -> std::path::PathBuf {
     match app.copybook().unwrap().check_of(id) {
-        Some(CheckRun::Done { root, .. }) => root.clone(),
+        Some(CheckRun::Done { root, .. }) => root.path.clone(),
         other => panic!("no check ran: {other:?}"),
     }
 }

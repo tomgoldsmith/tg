@@ -3,11 +3,37 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
+/// The directory entries' files are read from, and why it is not the one the caller expected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilesRoot {
+    pub path: PathBuf,
+    /// Set when the current directory is a worktree of the book's repo that lacks the book
+    /// root's directory, so the book's root is read instead.
+    pub note: Option<String>,
+}
+
+impl FilesRoot {
+    /// The path, with the note in brackets after it.
+    pub fn shown(&self) -> String {
+        match &self.note {
+            Some(note) => format!("{} ({note})", self.path.display()),
+            None => self.path.display().to_string(),
+        }
+    }
+}
+
+/// Where `book_root` is in the worktree holding the current directory.
+enum InWorktree {
+    At(PathBuf),
+    /// The worktree has no directory at the book root's path below its top level.
+    Lacks(PathBuf),
+}
+
 /// The directory `check`, `pending` and `applied` read entries' files from. `given` (from
 /// `--root` or `TG_COPY_ROOT`) wins. Otherwise, when the current directory is in a worktree of
 /// the same repo as `book_root`, the same place in that worktree, so an engineer applying copy
 /// in their own worktree checks their own files. Otherwise `book_root`.
-pub fn files_root(book_root: &str, given: Option<String>) -> Result<PathBuf> {
+pub fn files_root(book_root: &str, given: Option<String>) -> Result<FilesRoot> {
     let cwd = std::env::current_dir().ok();
     files_root_from(book_root, given, cwd.as_deref())
 }
@@ -17,25 +43,38 @@ pub fn files_root_from(
     book_root: &str,
     given: Option<String>,
     cwd: Option<&Path>,
-) -> Result<PathBuf> {
+) -> Result<FilesRoot> {
     if let Some(given) = given.filter(|g| !g.is_empty()) {
         let absolute = std::path::absolute(&given)
             .with_context(|| format!("cannot make the root path {given} absolute"))?;
         if !absolute.is_dir() {
             bail!("the root {} is not a directory", absolute.display());
         }
-        return Ok(absolute);
+        return Ok(FilesRoot {
+            path: absolute,
+            note: None,
+        });
     }
     let book_root = PathBuf::from(book_root);
     let in_worktree = cwd.and_then(|cwd| same_place_in_worktree(&book_root, cwd));
     Ok(match in_worktree {
-        Some(root) if !same_dir(&root, &book_root) => root,
-        _ => book_root,
+        Some(InWorktree::At(root)) if !same_dir(&root, &book_root) => FilesRoot {
+            path: root,
+            note: None,
+        },
+        Some(InWorktree::Lacks(relative)) => FilesRoot {
+            path: book_root,
+            note: Some(format!("this worktree has no {}", relative.display())),
+        },
+        _ => FilesRoot {
+            path: book_root,
+            note: None,
+        },
     })
 }
 
 /// Where `book_root` sits inside the worktree that holds `cwd`, when both belong to one repo.
-fn same_place_in_worktree(book_root: &Path, cwd: &Path) -> Option<PathBuf> {
+fn same_place_in_worktree(book_root: &Path, cwd: &Path) -> Option<InWorktree> {
     let (book_common, book_top) = git_dirs(book_root)?;
     let (cwd_common, cwd_top) = git_dirs(cwd)?;
     if book_common != cwd_common {
@@ -48,7 +87,11 @@ fn same_place_in_worktree(book_root: &Path, cwd: &Path) -> Option<PathBuf> {
     } else {
         cwd_top.join(relative)
     };
-    root.is_dir().then_some(root)
+    Some(if root.is_dir() {
+        InWorktree::At(root)
+    } else {
+        InWorktree::Lacks(relative.to_path_buf())
+    })
 }
 
 /// The canonical git common directory and top level of the worktree holding `dir`.

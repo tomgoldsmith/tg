@@ -1076,6 +1076,101 @@ fn pending_in_a_worktree_checks_the_old_and_new_text_under_a_top_level_root() {
 }
 
 #[test]
+fn applied_accepts_new_words_before_a_leading_placeholder() {
+    let env = Env::new();
+    env.write("src/a.tsx", "  t(`Removed ${n} files`)\n");
+    env.add("E1", "{n} files", "src/a.tsx");
+    approve(&env, "E1", "Removed {n} files");
+    let applied = env.json(&["copy", "applied", "E1", "--sha", "abc1234"]);
+    assert_eq!(applied["status"], "applied");
+    assert_eq!(applied["text"], "Removed {n} files");
+}
+
+#[test]
+fn a_text_captured_with_its_indentation_is_found_on_its_own_line() {
+    let env = Env::new();
+    env.write("src/a.tsx", "<div>\n    Upload a file\n</div>\n");
+    env.add("E1", "    Upload a file", "src/a.tsx");
+    assert_eq!(check_of(&env, "E1")["lines"], json!([2]));
+    env.write("src/a.tsx", "<p>Upload a file</p>\n");
+    assert_eq!(check_of(&env, "E1")["result"], "found");
+}
+
+#[test]
+fn the_repo_search_never_falls_back_to_searching_outside_git() {
+    let env = Env::new();
+    let config = env.home.path().join("gitconfig");
+    std::fs::write(&config, "[grep]\n\tfallbackToNoIndex = true\n").unwrap();
+    env.add("E1", "Save", "src/a.tsx");
+    let out = env
+        .tg()
+        .env("GIT_CONFIG_GLOBAL", &config)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["--json", "copy", "check", "E1"])
+        .assert()
+        .success();
+    let checked: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    let check = &checked[0]["check"];
+    assert_eq!(check["candidates"], json!(null));
+    let error = check["error"].as_str().unwrap();
+    assert!(error.contains("no repo search"), "{error}");
+    assert!(error.contains("not a git repository"), "{error}");
+}
+
+#[test]
+fn a_worktree_without_the_book_roots_directory_says_the_main_checkout_is_read() {
+    let env = Env::new();
+    let main = env.root();
+    git(&main, &["init", "-q"]);
+    env.write("web/src/a.tsx", "<Button>Save</Button>\n");
+    env.write("other.txt", "x\n");
+    commit_all(&main, "start");
+    let main_web = main.join("web");
+    env.run(&["copy", "init", "sub", "--root", main_web.to_str().unwrap()]);
+    env.tg()
+        .env("TG_BOOK", "sub")
+        .args(["copy", "add", "E1", "Save", "--file", "src/a.tsx"])
+        .args(["--kind", "button", "--audience", "customer"])
+        .assert()
+        .success();
+    let holder = tempfile::tempdir().unwrap();
+    let wt = holder.path().join("wt");
+    git(
+        &main,
+        &["worktree", "add", "-q", "-b", "copy", wt.to_str().unwrap()],
+    );
+    std::fs::remove_dir_all(wt.join("web")).unwrap();
+    let in_wt = || {
+        let mut cmd = env.tg();
+        cmd.env("TG_BOOK", "sub").current_dir(&wt);
+        cmd
+    };
+
+    let out = in_wt().args(["--json", "copy", "check"]).assert().success();
+    let checked: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(checked[0]["root"], main_web.to_str().unwrap());
+    assert_eq!(checked[0]["root_note"], "this worktree has no web");
+    assert_eq!(checked[0]["check"]["result"], "found");
+
+    let out = in_wt().args(["copy", "check"]).assert().success();
+    let human = String::from_utf8_lossy(&out.get_output().stdout).into_owned();
+    assert_eq!(
+        human.lines().next().unwrap(),
+        format!("root {} (this worktree has no web)", main_web.display())
+    );
+
+    let from_main = env
+        .tg()
+        .env("TG_BOOK", "sub")
+        .current_dir(&main)
+        .args(["--json", "copy", "check"])
+        .assert()
+        .success();
+    let from_main: Value = serde_json::from_slice(&from_main.get_output().stdout).unwrap();
+    assert_eq!(from_main[0]["root_note"], json!(null));
+}
+
+#[test]
 fn root_flag_overrides_and_must_be_a_directory() {
     let env = Env::new();
     let elsewhere = tempfile::tempdir().unwrap();

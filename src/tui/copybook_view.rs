@@ -146,7 +146,7 @@ fn check_spans(run: Option<&CheckRun>) -> Vec<Span<'static>> {
     };
     vec![
         Span::from(check_summary(check)).fg(colour),
-        Span::from(format!(" in {}", root.display())),
+        Span::from(format!(" in {}", root.shown())),
     ]
 }
 

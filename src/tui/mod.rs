@@ -48,27 +48,83 @@ fn open<'s, D: Document>(store: &'s DocStore<D>, name: Option<String>) -> Result
         .transpose()
 }
 
+/// The copybook `tg view` shows, and where its name came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BookChoice {
+    None,
+    /// `--book`: a book that does not exist is an error.
+    Flag(String),
+    /// `TG_BOOK`: set for the copy commands, so a book that does not exist is only noted.
+    Env(String),
+}
+
+/// Whether the viewer starts on the graph picker: no graph was named, and no `--book` was
+/// given to show on its own.
+fn picks_graph(graph: bool, book: &BookChoice) -> bool {
+    !graph && !matches!(book, BookChoice::Flag(name) if !name.is_empty())
+}
+
+/// The book to show, or the status-line note saying why `TG_BOOK` was skipped.
+fn open_book(books: &BookStore, choice: BookChoice) -> Result<(Opened<'_, Book>, Option<String>)> {
+    match choice {
+        BookChoice::None => Ok((None, None)),
+        BookChoice::Flag(name) => Ok((open(books, Some(name))?, None)),
+        BookChoice::Env(name) if !books.path(&name).exists() => {
+            Ok((None, Some(format!("TG_BOOK names no book {name}"))))
+        }
+        BookChoice::Env(name) => Ok((open(books, Some(name))?, None)),
+    }
+}
+
 /// Opens the read-only viewer on `graph`, `book` or both, or on a graph picked from a list when
-/// neither is given. The terminal is restored on return, on error and on panic.
-pub fn run(store: &Store, graph: Option<String>, book: Option<String>) -> Result<()> {
+/// neither a graph nor `--book` is given. The terminal is restored on return, on error and on
+/// panic.
+pub fn run(store: &Store, graph: Option<String>, book: BookChoice) -> Result<()> {
     let books = BookStore::new(store.dir());
     let graph = open(store, graph)?;
-    let book = open(&books, book)?;
+    let pick = picks_graph(graph.is_some(), &book);
+    let (book, note) = open_book(&books, book)?;
     let result = ratatui::try_init()
         .map_err(anyhow::Error::from)
-        .and_then(|mut terminal| run_in(&mut terminal, store, graph, book));
+        .and_then(|mut terminal| {
+            run_in(
+                &mut terminal,
+                store,
+                Start {
+                    graph,
+                    pick,
+                    book,
+                    note,
+                },
+            )
+        });
     ratatui::restore();
     result
+}
+
+/// What the viewer opens on.
+struct Start<'s, 'b> {
+    graph: Opened<'s, Graph>,
+    /// Pick a graph from a list first.
+    pick: bool,
+    book: Opened<'b, Book>,
+    /// Shown in the status line.
+    note: Option<String>,
 }
 
 fn run_in<'s>(
     terminal: &mut DefaultTerminal,
     store: &'s Store,
-    graph: Opened<'s, Graph>,
-    book: Opened<'_, Book>,
+    start: Start<'s, '_>,
 ) -> Result<()> {
+    let Start {
+        graph,
+        pick: pick_graph,
+        book,
+        note,
+    } = start;
     let graph = match graph {
-        None if book.is_none() => match pick(terminal, store)? {
+        None if pick_graph => match pick(terminal, store)? {
             Some(name) => Some(Source::open(store, &name)?),
             None => return Ok(()),
         },
@@ -80,8 +136,9 @@ fn run_in<'s>(
         (Some(graph), None) => App::new(graph, clock()),
         (Some(graph), Some(book)) => App::new(graph, clock()).with_book(book),
         (None, Some(book)) => App::book_only(book, clock()),
-        (None, None) => unreachable!("a graph is picked when no book is given"),
+        (None, None) => unreachable!("a graph is picked when no --book is given"),
     };
+    app.note = note;
     loop {
         terminal.draw(|frame| ui::draw(frame, &app))?;
         if event::poll(POLL)?

@@ -120,7 +120,7 @@ Errors go to stderr with exit status 1 (2 for a usage error). With `--json`, std
 
 ## Viewer
 
-`tg view` opens a read-only terminal viewer on the graph from `--graph` or `TG_GRAPH`, the [copybook](#copybook) from `--book` or `TG_BOOK`, or both. With neither, you pick a graph from the ones in `$TG_HOME`. A graph gets the Tasks, Chart and Decisions tabs and a book gets a Copy tab; with only a book, Copy is the only tab. It never writes the graph or the book. It re-reads each file whenever it changes, keeps the selection on the same task or entry and shows the time of the last reload in the header. If a read fails, it keeps showing the last good read and puts the error in the status line.
+`tg view` opens a read-only terminal viewer on the graph from `--graph` or `TG_GRAPH`, the [copybook](#copybook) from `--book` or `TG_BOOK`, or both. With no graph and no `--book`, you pick a graph from the ones in `$TG_HOME` first, and a book from `TG_BOOK` is shown beside it. `--book` naming no book is an error; `TG_BOOK` naming no book is not, since it is often set for the copy commands: the viewer opens without a Copy tab and says `TG_BOOK names no book <name>` in the status line. A graph gets the Tasks, Chart and Decisions tabs and a book gets a Copy tab; with only a book, Copy is the only tab. It never writes the graph or the book. It re-reads each file whenever it changes, keeps the selection on the same task or entry and shows the time of the last reload in the header. If a read fails, it keeps showing the last good read and puts the error in the status line.
 
 ```sh
 tg view --graph billing
@@ -170,7 +170,7 @@ A book records the canonical path of the project repo as its `root`, with `..` a
 `check`, `pending` and `applied` read each entry's file from a root they work out each time, and print it: as a `root` line in the human output and a `"root"` field in the JSON. The viewer's `c` key works it out the same way from the directory `tg view` was started in, without `--root`, and names it in the check line.
 
 1. `--root <path>`, or `TG_COPY_ROOT`, when given.
-2. Otherwise, when the current directory is inside a git worktree of the same repo as the book's root (`git rev-parse --git-common-dir` resolves to the same directory), the top level of that worktree, plus the book root's path below its own top level. An engineer applying copy in their own worktree checks their own files, while `pending` run from the main checkout still sees the code there.
+2. Otherwise, when the current directory is inside a git worktree of the same repo as the book's root (`git rev-parse --git-common-dir` resolves to the same directory), the top level of that worktree, plus the book root's path below its own top level. An engineer applying copy in their own worktree checks their own files, while `pending` run from the main checkout still sees the code there. When that worktree has no such directory, they read the book's root and say so: `root ~/src/web (this worktree has no web)` in the human output and `"root_note": "this worktree has no web"` in the JSON.
 3. Otherwise the book's root.
 
 ### Placeholders
@@ -181,7 +181,7 @@ Write the parts of a string the code fills in as `{name}` tokens: `This email wo
 - `approve` checks the chosen proposal against the current text the same way, since `set --text` may have changed the text after the proposal was made; `--force` approves it anyway.
 - `set --text` on an approved entry checks the approved proposal against the new text the same way and keeps the approval; `--force` keeps it even when they differ.
 - When `check`, `pending` and `applied` look for a text in the code, each `{name}` matches a run of one or more characters on the same line, so `{size}` matches `${formatBytes(size)}`.
-- Any run of whitespace in the text matches any run of whitespace in the file, line breaks and indentation included, so wording a formatter such as Prettier wrapped across lines is still found; the match is reported on the line it starts on. Files with CRLF line endings are read as LF. Everything else must match exactly: straight and curly quotes are different copy.
+- Any run of whitespace in the text matches any run of whitespace in the file, line breaks and indentation included, so wording a formatter such as Prettier wrapped across lines is still found. Whitespace at the start and end of the text is ignored, so a string captured with its indentation still matches inside `<p>…</p>`. A match is reported on the line where its wording starts, after any leading placeholders. Files with CRLF line endings are read as LF. Everything else must match exactly: straight and curly quotes are different copy.
 
 ### Commands
 
@@ -200,7 +200,7 @@ Write the parts of a string the code fills in as `{name}` tokens: `This email wo
 | `tg copy show <ID>` | Everything about one entry, with every proposal; `*` marks the approved one |
 | `tg copy check [<ID>...] [--root P]` | Look for the current text in `root/file` for every entry not yet applied, or the IDs given. Reports `found` (exactly once), `missing` or `multiple(n)`, with line numbers. When it is missing and the root is in a git repo, it searches the repo with `git grep -F` on the longest run of wording without a placeholder or whitespace, tracked files and untracked ones that are not ignored (with `grep.fullName`, `grep.fallbackToNoIndex` and colour pinned, so your git config does not change the result), confirms each hit with the full match and lists the candidates as `file:line`, so `set --file` can fix the entry. Exits 0 whatever it finds |
 | `tg copy pending [--root P]` | Approved entries with their new text: the worklist for applying them. Each gets the same check for its current text, and a `new:` line with the same check for the new text |
-| `tg copy applied <ID> --sha SHA [--force] [--root P]` | Record an approved entry as applied. Refuses, and names the root it read and what it found, unless the new text is in `root/file` exactly once and the old text is gone from it, apart from matches contained in a match of the new text (so `Save` → `Save changes` passes, while `Save your changes` → `Save` does not until the old wording is gone); `--force` records it anyway. Then makes the new text the current `text`, sets `applied` and records the sha and time |
+| `tg copy applied <ID> --sha SHA [--force] [--root P]` | Record an approved entry as applied. Refuses, and names the root it read and what it found, unless the new text is in `root/file` exactly once and the old text is gone from it, apart from matches whose wording, from the first word after any leading placeholders, lies inside a match of the new text (so `Save` → `Save changes` and `{n} files` → `Removed {n} files` pass, while `Save your changes` → `Save` does not until the old wording is gone); `--force` records it anyway. Then makes the new text the current `text`, sets `applied` and records the sha and time |
 | `tg copy rm <ID>` | Remove an entry |
 
 Kinds: `button`, `label`, `heading`, `body`, `error`, `toast`, `empty`, `notification`, `email`, `tooltip`, `other`. Audiences: `customer`, `staff`. Statuses: `draft`, `proposed`, `approved`, `kept`, `applied`.
@@ -260,9 +260,9 @@ Other commands:
 |---|---|
 | `init` | The new book: `{ "created_at", "entries": [], "name", "root", "version": 1 }` |
 | `books` | `["web"]` |
-| `check` | An array of `{ "check", "file", "id", "root", "text" }`, where `root` is the directory the file was read from |
-| `pending` | An array of `{ "audience", "check", "file", "id", "kind", "new_check", "new_text", "root", "task", "text" }`, where `check` is the result for the current `text` and `new_check` the result for `new_text`, both shaped like a check result |
-| `applied` | The entry, with `"root"` added: the directory the file was read from |
+| `check` | An array of `{ "check", "file", "id", "root", "root_note", "text" }`, where `root` is the directory the file was read from and `root_note` is `null`, or says why it is not the worktree you ran it in |
+| `pending` | An array of `{ "audience", "check", "file", "id", "kind", "new_check", "new_text", "root", "root_note", "task", "text" }`, where `check` is the result for the current `text` and `new_check` the result for `new_text`, both shaped like a check result |
+| `applied` | The entry, with `"root"` and `"root_note"` added, as for `check` |
 | `rm` | `{ "removed": <entry> }` |
 
 ### A manager agent's session

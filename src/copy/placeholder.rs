@@ -99,18 +99,23 @@ impl fmt::Display for PlaceholderDiff {
     }
 }
 
-/// Where a copy text occurs in a file: byte offsets and the 1-based line it starts on.
+/// Where a copy text occurs in a file: byte offsets, and the 1-based line its core starts on.
+/// The core is the match from the first wording after any leading placeholders to the end; a
+/// leading placeholder matches as far left on its line as it can, so the core is what pins the
+/// text in place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Match {
     pub start: usize,
     pub end: usize,
+    pub core_start: usize,
+    pub core_end: usize,
     pub line: usize,
 }
 
 impl Match {
-    /// Whether `other` lies wholly inside this match.
+    /// Whether the core of `other` lies wholly inside this match.
     pub fn contains(&self, other: &Match) -> bool {
-        self.start <= other.start && other.end <= self.end
+        self.start <= other.core_start && other.core_end <= self.end
     }
 }
 
@@ -126,16 +131,31 @@ pub struct Matcher {
 
 impl Matcher {
     pub fn new(text: &str) -> Result<Self, String> {
-        let segments = parse(text);
+        let segments = trimmed(parse(text));
         if segments.is_empty() {
             return Ok(Matcher { regex: None });
         }
         let mut pattern = String::new();
+        let mut core_open = false;
         for segment in segments {
             match segment {
-                Segment::Literal(literal) => push_literal(&mut pattern, &literal),
-                Segment::Placeholder(_) => pattern.push_str(r"[^\r\n]+?"),
+                Segment::Placeholder(_) => pattern.push_str(PLACEHOLDER),
+                Segment::Literal(literal) if core_open => push_literal(&mut pattern, &literal),
+                Segment::Literal(literal) => {
+                    let wording = literal.trim_start();
+                    if wording.len() < literal.len() {
+                        pattern.push_str(r"\s+");
+                    }
+                    if !wording.is_empty() {
+                        pattern.push('(');
+                        core_open = true;
+                        push_literal(&mut pattern, wording);
+                    }
+                }
             }
+        }
+        if core_open {
+            pattern.push(')');
         }
         let regex = Regex::new(&pattern).map_err(|e| format!("cannot search for the text: {e}"))?;
         Ok(Matcher { regex: Some(regex) })
@@ -149,18 +169,38 @@ impl Matcher {
         let mut line = 1;
         let mut counted = 0;
         regex
-            .find_iter(haystack)
-            .map(|m| {
-                line += haystack[counted..m.start()].matches('\n').count();
-                counted = m.start();
+            .captures_iter(haystack)
+            .map(|caps| {
+                let whole = caps.get(0).expect("group 0 is the whole match");
+                let core = caps.get(1).unwrap_or(whole);
+                line += haystack[counted..core.start()].matches('\n').count();
+                counted = core.start();
                 Match {
-                    start: m.start(),
-                    end: m.end(),
+                    start: whole.start(),
+                    end: whole.end(),
+                    core_start: core.start(),
+                    core_end: core.end(),
                     line,
                 }
             })
             .collect()
     }
+}
+
+/// What a placeholder matches: a run of one or more characters within one line.
+const PLACEHOLDER: &str = r"[^\r\n]+?";
+
+/// `segments` without whitespace before the first wording or after the last, which is
+/// indentation or a line ending captured with the text rather than part of it.
+fn trimmed(mut segments: Vec<Segment>) -> Vec<Segment> {
+    if let Some(Segment::Literal(first)) = segments.first_mut() {
+        *first = first.trim_start().to_owned();
+    }
+    if let Some(Segment::Literal(last)) = segments.last_mut() {
+        *last = last.trim_end().to_owned();
+    }
+    segments.retain(|s| !matches!(s, Segment::Literal(l) if l.is_empty()));
+    segments
 }
 
 /// Appends `literal` to `pattern`: each run of whitespace as `\s+`, everything else escaped.
@@ -388,6 +428,36 @@ mod tests {
     fn matches_do_not_overlap() {
         assert_eq!(find_all("aaaa", "aa").len(), 2);
         assert_eq!(lines("1 file\n2 files\n", "{n} file"), [1, 2]);
+    }
+
+    #[test]
+    fn the_line_is_where_the_wording_starts_not_the_leading_placeholder() {
+        let found = find_all("x 5\n  files\n", "{n} files");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].line, 2);
+        assert_eq!(found[0].start, 0);
+    }
+
+    #[test]
+    fn a_new_text_that_adds_words_before_a_leading_placeholder_contains_the_old() {
+        let file = "  t(`Removed ${n} files`)\n";
+        let old = find_all(file, "{n} files");
+        let new = find_all(file, "Removed {n} files");
+        assert_eq!((old.len(), new.len()), (1, 1));
+        assert!(
+            old[0].start < new[0].start,
+            "the old match starts further left"
+        );
+        assert!(new[0].contains(&old[0]));
+    }
+
+    #[test]
+    fn indentation_and_line_endings_around_the_text_are_not_matched() {
+        let file = "<div>\n    Upload a file\n</div>\n<p>Upload a file</p>\n";
+        assert_eq!(lines(file, "    Upload a file"), [2, 4]);
+        assert_eq!(lines(file, "Upload a file\n"), [2, 4]);
+        assert_eq!(lines(file, "\t{n} a file "), [2, 4]);
+        assert!(find_all(file, "  \n ").is_empty());
     }
 
     #[test]

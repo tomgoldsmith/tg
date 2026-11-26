@@ -285,7 +285,8 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
         }
         CopyCommand::Check { ids, root } => {
             let book = store.read(name)?;
-            let root = root::files_root(&book.root, root)?;
+            let files = root::files_root(&book.root, root)?;
+            let root = &files.path;
             let entries: Vec<&Entry> = if ids.is_empty() {
                 book.entries
                     .iter()
@@ -296,13 +297,13 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
             };
             let checked: Vec<(&Entry, check::Check)> = entries
                 .into_iter()
-                .map(|e| (e, check::check(&root, &e.file, &e.text)))
+                .map(|e| (e, check::check(root, &e.file, &e.text)))
                 .collect();
-            let shown_root = root.display().to_string();
+            let shown_root = files.shown();
             let json: Vec<Value> = checked
                 .iter()
                 .map(|(e, c)| {
-                    json!({ "id": e.id, "file": e.file, "text": e.text, "root": shown_root, "check": to_json(c) })
+                    json!({ "id": e.id, "file": e.file, "text": e.text, "root": root.display().to_string(), "root_note": files.note, "check": to_json(c) })
                 })
                 .collect();
             let human = if checked.is_empty() {
@@ -314,18 +315,20 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
         }
         CopyCommand::Pending { root } => {
             let book = store.read(name)?;
-            let root = root::files_root(&book.root, root)?;
-            let shown_root = root.display().to_string();
+            let files = root::files_root(&book.root, root)?;
+            let root = &files.path;
+            let shown_root = files.shown();
             let mut json = Vec::new();
             let mut items = Vec::new();
             for entry in book.entries.iter().filter(|e| e.status == Status::Approved) {
                 let new_text = approved_text(entry)?;
-                let check = check::check(&root, &entry.file, &entry.text);
-                let new_check = check::check(&root, &entry.file, new_text);
+                let check = check::check(root, &entry.file, &entry.text);
+                let new_check = check::check(root, &entry.file, new_text);
                 json.push(json!({
                     "id": entry.id,
                     "file": entry.file,
-                    "root": shown_root,
+                    "root": root.display().to_string(),
+                    "root_note": files.note,
                     "kind": entry.kind,
                     "audience": entry.audience,
                     "task": entry.task,
@@ -354,8 +357,9 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
             force,
             root,
         } => {
-            let root = root::files_root(&store.read(name)?.root, root)?;
-            let shown_root = root.display().to_string();
+            let files = root::files_root(&store.read(name)?.root, root)?;
+            let root = &files.path;
+            let shown_root = files.shown();
             let entry = store.update(name, |book| {
                 let entry = book.entry_mut(&id)?;
                 if entry.status != Status::Approved {
@@ -365,7 +369,7 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
                     );
                 }
                 let new_text = approved_text(entry)?.to_owned();
-                let problems = check::applied_problems(&root, &entry.file, &entry.text, &new_text);
+                let problems = check::applied_problems(root, &entry.file, &entry.text, &new_text);
                 if !problems.is_empty() && !force {
                     bail!(
                         "cannot mark {id} applied from root {shown_root}: {}. Change the code first, point --file at the right file with `tg copy set {id} --file`, run it from the worktree that holds the change or pass --root, or pass --force",
@@ -380,7 +384,8 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
                 Ok(entry.clone())
             })?;
             let mut json = to_json(&entry);
-            json["root"] = json!(shown_root);
+            json["root"] = json!(root.display().to_string());
+            json["root_note"] = json!(files.note);
             Ok(Output::new(
                 json,
                 format!(
