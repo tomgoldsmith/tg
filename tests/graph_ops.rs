@@ -273,6 +273,42 @@ fn line_breaks_in_titles_and_notes_stay_on_one_line_of_the_table() {
 }
 
 #[test]
+fn set_note_and_dep_bump_updated_at_of_only_the_task_they_change() {
+    const OLD: &str = "2000-01-01T00:00:00Z";
+    let env = Env::new();
+    env.run(&["add", "A", "a"]);
+    env.run(&["add", "B", "b"]);
+    let age_every_task = || {
+        tg::store::Store::new(env.home.path())
+            .update("g", |graph| {
+                for task in &mut graph.tasks {
+                    task.updated_at = OLD.to_owned();
+                }
+                Ok(())
+            })
+            .unwrap();
+    };
+    let commands: [&[&str]; 4] = [
+        &["set", "B", "--state", "in_progress"],
+        &["note", "B", "progress"],
+        &["dep", "add", "B", "A"],
+        &["dep", "rm", "B", "A"],
+    ];
+    for args in commands {
+        age_every_task();
+        let task = env.json(args);
+        assert_eq!(task["id"], "B");
+        assert_ne!(task["updated_at"], OLD, "{args:?}");
+        let file = env.file();
+        assert_eq!(file["tasks"][0]["updated_at"], OLD, "{args:?} touched A");
+        assert_eq!(
+            file["tasks"][1]["updated_at"], task["updated_at"],
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
 fn concurrent_sets_and_notes_all_land() {
     let env = Env::new();
     for i in 0..10 {

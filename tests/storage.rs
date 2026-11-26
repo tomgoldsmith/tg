@@ -97,6 +97,30 @@ fn add_refuses_a_duplicate_id_and_an_unknown_dep() {
 }
 
 #[test]
+fn a_graph_that_does_not_exist_says_how_to_create_it() {
+    let env = Env::new();
+    let err = env.fails(&["--graph", "nope", "list"]);
+    assert!(
+        err.contains("no graph nope in") && err.contains("run `tg init nope`"),
+        "{err}"
+    );
+    assert!(!env.home.path().join("nope.json").exists());
+}
+
+#[test]
+fn a_usage_error_under_json_is_a_json_object_on_stderr() {
+    let env = Env::new();
+    let out = env.tg().args(["--json", "add"]).assert().code(2);
+    let err: serde_json::Value = serde_json::from_slice(&out.get_output().stderr).unwrap();
+    let message = err["error"].as_str().unwrap();
+    assert!(
+        message.contains("required arguments were not provided"),
+        "{message}"
+    );
+    assert!(out.get_output().stdout.is_empty());
+}
+
+#[test]
 fn errors_under_json_are_a_json_object_on_stderr() {
     let env = Env::new();
     let out = env.tg().args(["--json", "show", "nope"]).assert().failure();

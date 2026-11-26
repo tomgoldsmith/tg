@@ -1,6 +1,6 @@
 use std::fmt;
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -154,11 +154,11 @@ impl Graph {
     }
 
     pub fn task_mut(&mut self, id: &str) -> Result<&mut Task> {
-        let name = self.name.clone();
-        match self.tasks.iter_mut().find(|t| t.id == id) {
-            Some(task) => Ok(task),
-            None => bail!("no task {id} in graph {name}"),
-        }
+        let name = &self.name;
+        self.tasks
+            .iter_mut()
+            .find(|t| t.id == id)
+            .ok_or_else(|| anyhow!("no task {id} in graph {name}"))
     }
 
     /// IDs of the tasks that list `id` as a dependency, sorted.
@@ -181,9 +181,7 @@ impl Graph {
             task.deps.dedup();
         }
     }
-}
 
-impl Graph {
     pub fn next_decision_id(&self) -> String {
         let last = self
             .decisions
@@ -195,11 +193,11 @@ impl Graph {
     }
 
     pub fn decision_mut(&mut self, id: &str) -> Result<&mut Decision> {
-        let name = self.name.clone();
-        match self.decisions.iter_mut().find(|d| d.id == id) {
-            Some(decision) => Ok(decision),
-            None => bail!("no decision {id} in graph {name}"),
-        }
+        let name = &self.name;
+        self.decisions
+            .iter_mut()
+            .find(|d| d.id == id)
+            .ok_or_else(|| anyhow!("no decision {id} in graph {name}"))
     }
 }
 

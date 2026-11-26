@@ -78,15 +78,17 @@ impl Store {
         Ok(names)
     }
 
-    pub fn create(&self, graph: &Graph) -> Result<()> {
-        let name = &graph.name;
+    /// Creates and saves an empty graph called `name`; fails if it exists.
+    pub fn create(&self, name: &str) -> Result<Graph> {
         validate_name("graph name", name)?;
         let _lock = self.lock(name, LockMode::Exclusive)?;
         let path = self.graph_path(name);
         if path.exists() {
             bail!("graph {name} already exists at {}", path.display());
         }
-        self.write(name, graph)
+        let mut graph = Graph::new(name);
+        self.write(name, &mut graph)?;
+        Ok(graph)
     }
 
     pub fn read(&self, name: &str) -> Result<Graph> {
@@ -104,7 +106,7 @@ impl Store {
         let _lock = self.lock(name, LockMode::Exclusive)?;
         let mut graph = self.load(name)?;
         let out = change(&mut graph)?;
-        self.write(name, &graph)?;
+        self.write(name, &mut graph)?;
         Ok(out)
     }
 
@@ -149,7 +151,7 @@ impl Store {
     /// Writes to a temp file in the same directory, fsyncs it, then renames it over the graph,
     /// so a reader never sees a half-written file. Callers hold the exclusive lock, which is
     /// what makes one fixed temp name safe; it also replaces a temp file a crash left behind.
-    fn write(&self, name: &str, graph: &Graph) -> Result<()> {
+    fn write(&self, name: &str, graph: &mut Graph) -> Result<()> {
         let path = self.graph_path(name);
         let tmp = path.with_file_name(format!(".{name}.json.tmp"));
         let bytes = to_bytes(graph)?;
@@ -216,10 +218,10 @@ fn graph_dir(tg_home: Option<OsString>, home: Option<OsString>) -> Result<PathBu
 }
 
 /// The exact bytes a graph is stored as: pretty JSON, struct field order, tasks sorted by ID.
-pub fn to_bytes(graph: &Graph) -> Result<Vec<u8>> {
-    let mut graph = graph.clone();
+/// Normalises `graph` in place to get there.
+pub fn to_bytes(graph: &mut Graph) -> Result<Vec<u8>> {
     graph.normalise();
-    let mut bytes = serde_json::to_vec_pretty(&graph)?;
+    let mut bytes = serde_json::to_vec_pretty(graph)?;
     bytes.push(b'\n');
     Ok(bytes)
 }

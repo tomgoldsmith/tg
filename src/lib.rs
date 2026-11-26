@@ -126,9 +126,7 @@ pub fn run(cli: Cli) -> Result<Output> {
     let store = Store::from_env()?;
     match cli.command {
         Command::Init { name } => {
-            validate_name("graph name", &name)?;
-            let graph = Graph::new(&name);
-            store.create(&graph)?;
+            let graph = store.create(&name)?;
             let path = store.graph_path(&name);
             Ok(Output::new(
                 to_json(&graph),
