@@ -1,6 +1,6 @@
 # tg
 
-A durable task graph on the command line. An engineering-manager agent keeps its plan in it, engineer agents update their tasks from their own worktrees, and `tg ready` answers "what can start now". Every command takes `--json` and prints a stable JSON value; without it, the output is a compact table for people.
+A durable task graph on the command line. An engineering-manager agent keeps its plan in it, engineer agents update their tasks from their own worktrees, and `tg ready` answers "what can start now". Every command but the interactive `tg view` takes `--json` and prints a stable JSON value; without it, the output is a compact table for people.
 
 ## Install
 
@@ -57,6 +57,7 @@ tg graph > billing.mmd
 | `tg decide <text> --by WHO [--default] [--task ID]...` | Record decision D1, D2…; `--default` makes it a live default |
 | `tg decisions` | List decisions |
 | `tg rule <DID> --by WHO` | Turn a live default into a ruling |
+| `tg view` | Browse the graph in a read-only terminal viewer that reloads as the file changes; see [Viewer](#viewer). Refuses `--json` |
 
 States: `todo`, `in_progress`, `review`, `blocked`, `done`, `dropped`. A `done` or `dropped` dep no longer holds anything up.
 
