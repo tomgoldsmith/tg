@@ -24,7 +24,7 @@ fn selected_book(book: Option<String>) -> Result<String> {
     Ok(name)
 }
 
-/// The root as stored: absolute, joined to the current directory with symlinks left as given.
+/// The root as stored: canonical, so `..` and symlinks are resolved.
 fn absolute_root(root: Option<String>) -> Result<String> {
     let given = root.unwrap_or_else(|| ".".to_owned());
     let absolute = std::path::absolute(&given)
@@ -32,6 +32,9 @@ fn absolute_root(root: Option<String>) -> Result<String> {
     if !absolute.is_dir() {
         bail!("the root {} is not a directory", absolute.display());
     }
+    let absolute = absolute
+        .canonicalize()
+        .with_context(|| format!("cannot resolve the root path {}", absolute.display()))?;
     match absolute.into_os_string().into_string() {
         Ok(absolute) => Ok(absolute),
         Err(absolute) => bail!("the root path {} is not UTF-8", absolute.display()),

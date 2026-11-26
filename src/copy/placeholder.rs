@@ -358,6 +358,33 @@ mod tests {
     }
 
     #[test]
+    fn a_leading_placeholder_matches_multibyte_text_on_char_boundaries() {
+        let file = "ü\n日本 3 fichiers supprimés — ok\n";
+        let found = find_all(file, "{n} fichiers supprimés");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].line, 2);
+        assert_eq!(
+            &file[found[0].start..found[0].end],
+            "日本 3 fichiers supprimés"
+        );
+    }
+
+    #[test]
+    fn a_trailing_placeholder_needs_at_least_one_character() {
+        assert_eq!(lines("x\nTotal: 5 items\n", "Total: {n}"), [2]);
+        let found = find_all("Total: 5 items", "Total: {n}");
+        assert_eq!((found[0].start, found[0].end), (0, 8));
+        assert!(find_all("Total: ", "Total: {n}").is_empty());
+    }
+
+    #[test]
+    fn placeholders_side_by_side_each_need_a_character() {
+        assert_eq!(lines("xy left", "{a}{b} left"), [1]);
+        assert!(find_all("x left", "{a}{b} left").is_empty());
+        assert!(find_all("x\ny left", "{a}{b} left").is_empty());
+    }
+
+    #[test]
     fn matches_do_not_overlap() {
         assert_eq!(find_all("aaaa", "aa").len(), 2);
         assert_eq!(lines("1 file\n2 files\n", "{n} file"), [1, 2]);

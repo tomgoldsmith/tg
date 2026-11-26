@@ -22,8 +22,9 @@ impl Env {
         env
     }
 
+    /// The repo's path as `init` stores it: canonical.
     fn root(&self) -> PathBuf {
-        self.repo.path().to_path_buf()
+        self.repo.path().canonicalize().expect("repo path")
     }
 
     fn tg(&self) -> Command {
@@ -101,7 +102,7 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 #[test]
-fn init_stores_the_absolute_root_and_refuses_an_existing_book() {
+fn init_stores_the_canonical_root_and_refuses_an_existing_book() {
     let env = Env::new();
     let file = env.file();
     assert_eq!(file["version"], 1);
@@ -1025,4 +1026,127 @@ fn root_flag_overrides_and_must_be_a_directory() {
     let missing = elsewhere.path().join("nope");
     let err = env.fails(&["copy", "check", "--root", missing.to_str().unwrap()]);
     assert!(err.contains("is not a directory"), "{err}");
+}
+
+#[test]
+fn init_stores_a_relative_root_resolved() {
+    let env = Env::new();
+    env.write("sub/keep", "");
+    env.write("x/keep", "");
+    let x = env.root().join("x");
+    let link = env.root().join("link-to-x");
+    std::os::unix::fs::symlink(&x, &link).unwrap();
+    env.tg()
+        .current_dir(env.repo.path().join("sub"))
+        .args(["copy", "init", "rel", "--root", "../x"])
+        .assert()
+        .success();
+    env.run(&["copy", "init", "linked", "--root", link.to_str().unwrap()]);
+    for book in ["rel", "linked"] {
+        let stored: Value = serde_json::from_slice(
+            &std::fs::read(env.home.path().join(format!("{book}.copy.json"))).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(stored["root"], x.to_str().unwrap(), "{book}");
+    }
+}
+
+#[test]
+fn a_file_a_symlink_takes_outside_the_root_is_refused() {
+    let env = Env::new();
+    let outside = env.home.path().join("secret.tsx");
+    std::fs::write(&outside, "Save\n").unwrap();
+    std::fs::create_dir_all(env.root().join("src")).unwrap();
+    std::os::unix::fs::symlink(&outside, env.root().join("src/link.tsx")).unwrap();
+    env.add("E1", "Save", "src/link.tsx");
+
+    let check = check_of(&env, "E1");
+    assert_eq!(check["result"], "missing");
+    let error = check["error"].as_str().unwrap();
+    assert!(
+        error.contains("cannot read src/link.tsx: a symlink takes it outside the root"),
+        "{error}"
+    );
+
+    approve(&env, "E1", "Save changes");
+    std::fs::write(&outside, "Save changes\n").unwrap();
+    let err = env.fails(&["copy", "applied", "E1", "--sha", "abc1234"]);
+    assert!(err.contains("a symlink takes it outside the root"), "{err}");
+
+    env.write("src/inner.tsx", "Save changes\n");
+    std::os::unix::fs::symlink(
+        env.root().join("src/inner.tsx"),
+        env.root().join("src/inner-link.tsx"),
+    )
+    .unwrap();
+    env.run(&[
+        "copy",
+        "set",
+        "E1",
+        "--file",
+        "src/inner-link.tsx",
+        "--force",
+    ]);
+    let applied = env.json(&["copy", "applied", "E1", "--sha", "abc1234"]);
+    assert_eq!(applied["status"], "applied");
+}
+
+#[test]
+fn the_repo_search_handles_text_that_starts_with_a_dash() {
+    let env = Env::new();
+    git(env.repo.path(), &["init", "-q"]);
+    env.write("src/a.tsx", "x\n");
+    env.write("src/b.tsx", "help(`--overwrite it`)\n");
+    git(env.repo.path(), &["add", "-A"]);
+    env.run(&[
+        "copy",
+        "add",
+        "E1",
+        "--file",
+        "src/a.tsx",
+        "--kind",
+        "button",
+        "--audience",
+        "customer",
+        "--",
+        "--overwrite it",
+    ]);
+    let check = check_of(&env, "E1");
+    assert_eq!(check["error"], json!(null), "{check}");
+    assert_eq!(
+        check["candidates"],
+        json!([{ "file": "src/b.tsx", "line": 1 }])
+    );
+}
+
+#[test]
+fn the_repo_search_finds_an_untracked_file() {
+    let env = Env::new();
+    git(env.repo.path(), &["init", "-q"]);
+    env.write("src/a.tsx", "x\n");
+    git(env.repo.path(), &["add", "-A"]);
+    env.write("src/new.tsx", "\n<Button>Save draft</Button>\n");
+    env.add("E1", "Save draft", "src/a.tsx");
+    assert_eq!(
+        check_of(&env, "E1")["candidates"],
+        json!([{ "file": "src/new.tsx", "line": 2 }])
+    );
+}
+
+#[test]
+fn applied_refuses_new_text_that_is_in_the_file_more_than_once() {
+    let env = Env::new();
+    env.write(
+        "a.tsx",
+        "<Button>Store</Button>\n\n<Button>Store</Button>\n",
+    );
+    env.add("E1", "Save", "a.tsx");
+    approve(&env, "E1", "Store");
+    let err = env.fails(&["copy", "applied", "E1", "--sha", "abc1234"]);
+    assert!(
+        err.contains("the new text is in a.tsx 2 times (lines 1, 3)"),
+        "{err}"
+    );
+    assert!(!err.contains("the old text"), "{err}");
+    assert_eq!(env.file()["entries"][0]["status"], "approved");
 }

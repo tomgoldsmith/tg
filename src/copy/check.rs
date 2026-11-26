@@ -32,9 +32,19 @@ pub struct Check {
     pub error: Option<String>,
 }
 
-/// `root/file` as text, with CRLF line endings read as LF.
+/// `root/file` as text, with CRLF line endings read as LF. Refuses a file that a symlink takes
+/// outside `root`.
 fn read_file(root: &Path, file: &str) -> Result<String, String> {
-    let bytes = std::fs::read(root.join(file)).map_err(|e| format!("cannot read {file}: {e}"))?;
+    let cannot = |e: std::io::Error| format!("cannot read {file}: {e}");
+    let path = root.join(file).canonicalize().map_err(cannot)?;
+    let inside = root.canonicalize().map_err(cannot)?;
+    if !path.starts_with(&inside) {
+        return Err(format!(
+            "cannot read {file}: a symlink takes it outside the root {}",
+            root.display()
+        ));
+    }
+    let bytes = std::fs::read(&path).map_err(cannot)?;
     Ok(String::from_utf8_lossy(&bytes).replace("\r\n", "\n"))
 }
 

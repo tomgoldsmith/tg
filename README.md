@@ -159,7 +159,7 @@ The workflow:
 
 One file per project at `$TG_HOME/<book>.copy.json`, beside the graphs and under the same rules: the same name pattern, an exclusive lock on `<book>.copy.lock` for every change, an atomic write, and a refusal to load a newer format version, an unknown field or a `"name"` that does not match the file name. Pick the book with `--book <name>` or `TG_BOOK`; `--book` goes after `copy`, as in `tg copy --book web list`. A book and a graph with the same name are separate files: `tg graphs` lists only graphs and `tg copy books` only books.
 
-A book records the absolute path of the project repo as its `root`, set by `tg copy init --root <path>` (the current directory by default). Every entry's `file` is relative to it. `add` and `set` refuse an absolute path or one that leads outside the root, and store the path with `.` and `..` resolved.
+A book records the canonical path of the project repo as its `root`, with `..` and symlinks resolved, set by `tg copy init --root <path>` (the current directory by default). Every entry's `file` is relative to it. `add` and `set` refuse an absolute path or one that leads outside the root, and store the path with `.` and `..` resolved. When `check`, `pending` and `applied` read a file that a symlink takes outside the root they read from, they refuse it and say so in the check's `error`.
 
 `check`, `pending` and `applied` read each entry's file from a root they work out each time, and print it: as a `root` line in the human output and a `"root"` field in the JSON.
 
