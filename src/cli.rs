@@ -122,8 +122,12 @@ pub enum Command {
         by: String,
     },
 
-    /// Browse the graph in a read-only terminal viewer that reloads as the file changes
-    View,
+    /// Browse a graph, a copybook or both in a read-only terminal viewer that reloads as the files change
+    View {
+        /// Copybook to show in a Copy tab; stored at $TG_HOME/<book>.copy.json
+        #[arg(long, env = "TG_BOOK")]
+        book: Option<String>,
+    },
 
     /// Stage changes to user-facing wording in a per-project copybook
     Copy {

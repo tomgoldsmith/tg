@@ -3,9 +3,11 @@ use std::collections::BTreeSet;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::copy::model::Book;
 use crate::model::{Decision, Graph, State, Task};
 use crate::ops;
 use crate::tui::chart::{self, Chart};
+use crate::tui::copybook::Copybook;
 use crate::tui::order;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,25 +15,10 @@ pub enum Tab {
     Tasks,
     Chart,
     Decisions,
+    Copy,
 }
 
-impl Tab {
-    fn next(self) -> Tab {
-        match self {
-            Tab::Tasks => Tab::Chart,
-            Tab::Chart => Tab::Decisions,
-            Tab::Decisions => Tab::Tasks,
-        }
-    }
-
-    fn previous(self) -> Tab {
-        match self {
-            Tab::Tasks => Tab::Decisions,
-            Tab::Chart => Tab::Tasks,
-            Tab::Decisions => Tab::Chart,
-        }
-    }
-}
+const GRAPH_TABS: [Tab; 3] = [Tab::Tasks, Tab::Chart, Tab::Decisions];
 
 /// The chart's width before the first draw tells it the real one.
 const DEFAULT_CHART_WIDTH: u16 = 118;
@@ -61,6 +48,7 @@ fn state_rank(state: State) -> usize {
 
 /// Everything the viewer shows, apart from the terminal itself.
 pub struct App {
+    /// Empty, and on no tab, when the viewer opened on a book alone.
     graph: Graph,
     order: Vec<String>,
     ready: BTreeSet<String>,
@@ -70,6 +58,9 @@ pub struct App {
     selected_row: usize,
     decision_row: usize,
     pub tab: Tab,
+    /// The tabs shown, in the order Tab steps through them.
+    tabs: Vec<Tab>,
+    copybook: Option<Copybook>,
     pub sort: Sort,
     pub state_filter: Option<State>,
     pub ready_only: bool,
@@ -96,6 +87,8 @@ impl App {
             selected_row: 0,
             decision_row: 0,
             tab: Tab::Tasks,
+            tabs: GRAPH_TABS.to_vec(),
+            copybook: None,
             sort: Sort::Dependencies,
             state_filter: None,
             ready_only: false,
@@ -114,6 +107,82 @@ impl App {
         app
     }
 
+    /// Adds a Copy tab on `book` after the graph's tabs.
+    pub fn with_book(mut self, book: Book) -> Self {
+        self.tabs.push(Tab::Copy);
+        self.copybook = Some(Copybook::new(book));
+        self
+    }
+
+    /// A viewer with only a Copy tab, on `book`.
+    pub fn book_only(book: Book, clock: String) -> Self {
+        let mut app = App::new(Graph::new("-"), clock).with_book(book);
+        app.tabs = vec![Tab::Copy];
+        app.tab = Tab::Copy;
+        app
+    }
+
+    pub fn tabs(&self) -> &[Tab] {
+        &self.tabs
+    }
+
+    pub fn has_graph(&self) -> bool {
+        self.tabs.contains(&Tab::Tasks)
+    }
+
+    pub fn copybook(&self) -> Option<&Copybook> {
+        self.copybook.as_ref()
+    }
+
+    #[cfg(test)]
+    pub fn copybook_mut(&mut self) -> Option<&mut Copybook> {
+        self.copybook.as_mut()
+    }
+
+    pub fn book_reloaded(&mut self, book: Book, clock: String) {
+        if let Some(copybook) = &mut self.copybook {
+            copybook.reloaded(book);
+            self.loaded = format!("reloaded {clock}");
+        }
+    }
+
+    pub fn book_reload_failed(&mut self, error: &anyhow::Error) {
+        if let Some(copybook) = &mut self.copybook {
+            copybook.reload_failed(error);
+        }
+    }
+
+    /// Every reload error to show, the graph's first.
+    pub fn errors(&self) -> Vec<&str> {
+        let book_error = self.copybook.as_ref().and_then(|c| c.error.as_deref());
+        self.error
+            .as_deref()
+            .into_iter()
+            .chain(book_error)
+            .collect()
+    }
+
+    fn step_tab(&mut self, delta: isize) {
+        let count = self.tabs.len() as isize;
+        let at = self.tabs.iter().position(|t| *t == self.tab).unwrap_or(0) as isize;
+        self.tab = self.tabs[(at + delta).rem_euclid(count) as usize];
+    }
+
+    /// The text filter of the tab on screen: the Copy tab has its own.
+    pub fn active_text_filter(&self) -> &str {
+        match (self.tab, &self.copybook) {
+            (Tab::Copy, Some(copybook)) => &copybook.text_filter,
+            _ => &self.text_filter,
+        }
+    }
+
+    fn active_text_filter_mut(&mut self) -> &mut String {
+        match (self.tab, &mut self.copybook) {
+            (Tab::Copy, Some(copybook)) => &mut copybook.text_filter,
+            _ => &mut self.text_filter,
+        }
+    }
+
     /// Takes each selection from the screen when none was chosen yet, and remembers the list
     /// row the chosen task is on while it is shown. Only a move key changes the choice.
     fn sync_selections(&mut self) {
@@ -128,6 +197,9 @@ impl App {
         }
         if self.chart_selected.is_none() {
             self.chart_selected = self.chart_selected_id();
+        }
+        if let Some(copybook) = &mut self.copybook {
+            copybook.sync_selection();
         }
     }
 
@@ -357,6 +429,7 @@ impl App {
                 Tab::Tasks => self.on_tasks_key(key.code),
                 Tab::Chart => self.on_chart_key(key.code),
                 Tab::Decisions => self.on_decisions_key(key.code),
+                Tab::Copy => self.on_copy_key(key.code),
             }
         };
         self.sync_selections();
@@ -368,8 +441,8 @@ impl App {
         match code {
             KeyCode::Char('q') => return Some(true),
             KeyCode::Char('?') => self.show_help = true,
-            KeyCode::Tab => self.tab = self.tab.next(),
-            KeyCode::BackTab => self.tab = self.tab.previous(),
+            KeyCode::Tab => self.step_tab(1),
+            KeyCode::BackTab => self.step_tab(-1),
             _ => return None,
         }
         Some(false)
@@ -435,20 +508,32 @@ impl App {
         false
     }
 
+    fn on_copy_key(&mut self, code: KeyCode) -> bool {
+        if let Some(quit) = self.on_common_key(code) {
+            return quit;
+        }
+        match (code, &mut self.copybook) {
+            (KeyCode::Char('/'), _) => self.typing_filter = true,
+            (code, Some(copybook)) => copybook.on_key(code),
+            (_, None) => {}
+        }
+        false
+    }
+
     fn on_filter_key(&mut self, key: KeyEvent) {
         let chord = key.modifiers.contains(KeyModifiers::CONTROL)
             != key.modifiers.contains(KeyModifiers::ALT);
         match key.code {
             KeyCode::Char(_) if chord => {}
             KeyCode::Esc => {
-                self.text_filter.clear();
+                self.active_text_filter_mut().clear();
                 self.typing_filter = false;
             }
             KeyCode::Enter => self.typing_filter = false,
             KeyCode::Backspace => {
-                self.text_filter.pop();
+                self.active_text_filter_mut().pop();
             }
-            KeyCode::Char(c) => self.text_filter.push(c),
+            KeyCode::Char(c) => self.active_text_filter_mut().push(c),
             _ => {}
         }
     }

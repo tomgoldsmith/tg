@@ -15,3 +15,11 @@ fn view_refuses_json_because_it_is_interactive() {
     );
     assert!(out.get_output().stdout.is_empty());
 }
+
+#[test]
+fn view_on_a_missing_book_fails_before_opening_the_terminal() {
+    let env = Env::new();
+    let err = env.fails(&["view", "--book", "nope"]);
+    assert!(err.contains("no book nope"), "{err}");
+    assert!(err.contains("tg copy init nope"), "{err}");
+}

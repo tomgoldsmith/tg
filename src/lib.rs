@@ -142,10 +142,12 @@ pub fn run(cli: Cli) -> Result<Output> {
             };
             Ok(Output::new(json!(names), human))
         }
-        Command::View if cli.json => {
+        Command::View { .. } if cli.json => {
             bail!("the argument '--json' cannot be used with 'tg view': the viewer is interactive")
         }
-        Command::View => tui::run(&store, cli.graph).map(|()| Output::new(Value::Null, "")),
+        Command::View { book } => {
+            tui::run(&store, cli.graph, book).map(|()| Output::new(Value::Null, ""))
+        }
         Command::Copy { book, action } => copy::run(book, action),
         command => {
             let name = selected_graph(cli.graph)?;
@@ -156,7 +158,7 @@ pub fn run(cli: Cli) -> Result<Output> {
 
 fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
     match command {
-        Command::Init { .. } | Command::Graphs | Command::View | Command::Copy { .. } => {
+        Command::Init { .. } | Command::Graphs | Command::View { .. } | Command::Copy { .. } => {
             unreachable!("handled without a graph")
         }
         Command::Add {

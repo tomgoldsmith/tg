@@ -120,13 +120,16 @@ Errors go to stderr with exit status 1 (2 for a usage error). With `--json`, std
 
 ## Viewer
 
-`tg view` opens a read-only terminal viewer on the graph from `--graph` or `TG_GRAPH`, or on one you pick from the graphs in `$TG_HOME`. It never writes the graph. It re-reads the file whenever it changes, keeps the selection on the same task and shows the time of the last reload in the header. If a read fails, it keeps showing the last good read and puts the error in the status line.
+`tg view` opens a read-only terminal viewer on the graph from `--graph` or `TG_GRAPH`, the [copybook](#copybook) from `--book` or `TG_BOOK`, or both. With neither, you pick a graph from the ones in `$TG_HOME`. A graph gets the Tasks, Chart and Decisions tabs and a book gets a Copy tab; with only a book, Copy is the only tab. It never writes the graph or the book. It re-reads each file whenever it changes, keeps the selection on the same task or entry and shows the time of the last reload in the header. If a read fails, it keeps showing the last good read and puts the error in the status line.
 
 ```sh
 tg view --graph billing
+tg view --graph billing --book web
 ```
 
 The Tasks tab lists tasks with every dep before the tasks that wait for it; `●` marks the tasks `tg ready` would list. The detail pane shows every field, deps and dependents with their states, and notes newest first. The Decisions tab lists decisions with live defaults highlighted, and who ruled and when. Below 100 columns the list sits above the detail.
+
+The Copy tab lists entries in ID order with their status (draft dim, proposed yellow, approved green, kept blue, applied grey), audience, kind and current text; the header counts entries per status and how many are pending apply (approved). The detail pane shows the file, kind, audience and task, the current text in full, and below it the approved proposal, or the latest one while none is approved, with the words that differ highlighted. Then every proposal newest first, and the notes. `c` looks for the selected entry's text in its file, as `tg copy check` does, and shows the result until a reload changes that entry; the viewer never runs it on its own, because it reads project files. Below 100 columns the list sits above the detail.
 
 The Chart tab stacks tasks top to bottom in dependency layers: a task sits one row below the deepest task it depends on, and lines run from each dep down to the tasks waiting for it. A row wider than the screen wraps onto extra lines. A dep that is not in the line of boxes directly above is named in the box as `↑ A, B` instead of drawn. The selected task's whole upstream and downstream chain stays bright and the rest is dimmed.
 
@@ -134,11 +137,14 @@ The Chart tab stacks tasks top to bottom in dependency layers: a task sits one r
 |---|---|
 | `j` / `k`, `↓` / `↑`, `Home` / `End` | Move; in the chart, to the nearest box a row down or up |
 | `h` / `l`, `←` / `→` | Chart: move along a row |
-| `Tab` | Next tab: Tasks, Chart, Decisions |
-| `f` | Step the state filter: all, in_progress, review, blocked, todo, done, dropped |
+| `Tab` | Next tab: Tasks, Chart, Decisions, Copy |
+| `f` | Step the state filter: all, in_progress, review, blocked, todo, done, dropped. Copy: step the status filter: all, draft, proposed, approved, kept, applied |
+| `a` | Copy: step the audience filter: all, customer, staff |
+| `p` | Copy: show only approved entries, pending apply |
 | `r` | Show only ready tasks |
-| `/` | Filter on ID and title; `Enter` keeps it, `Esc` clears it |
-| `Esc` | Clear every filter: text, state and ready only |
+| `/` | Filter on ID and title; Copy: on ID, current text and proposals. `Enter` keeps it, `Esc` clears it |
+| `Esc` | Clear every filter: text, state and ready only; Copy: text, status, audience and pending only |
+| `c` | Copy: look for the selected entry's text in its file |
 | `s` | Sort by dependencies, or by state: in_progress, review, blocked, todo, done, dropped |
 | `Enter` | Chart: show the selected task in the Tasks tab |
 | `d` | Chart: hide done and dropped tasks; their dependents move up |

@@ -4,9 +4,9 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Wrap};
 
-use crate::model::{Decision, DecisionStatus, Graph, State, Task};
+use crate::model::{Decision, DecisionStatus, Graph, Note, State, Task};
 use crate::tui::app::{App, Sort, Tab};
-use crate::tui::chart_view;
+use crate::tui::{chart_view, copybook_view};
 
 /// Below this width the list sits above the detail instead of beside it.
 const SIDE_BY_SIDE_WIDTH: u16 = 100;
@@ -36,8 +36,17 @@ fn state_span(state: State) -> Span<'static> {
 }
 
 pub fn split_body(area: Rect) -> [Rect; 2] {
+    split_body_at(area, 40)
+}
+
+/// The list and detail panes, with the list `list_percent` of the width when side by side.
+pub fn split_body_at(area: Rect, list_percent: u16) -> [Rect; 2] {
     if area.width >= SIDE_BY_SIDE_WIDTH {
-        Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)]).areas(area)
+        Layout::horizontal([
+            Constraint::Percentage(list_percent),
+            Constraint::Percentage(100 - list_percent),
+        ])
+        .areas(area)
     } else {
         Layout::vertical([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(area)
     }
@@ -64,10 +73,15 @@ pub fn draw(frame: &mut Frame, app: &App) {
             draw_decision_list(frame, list, app);
             draw_decision_detail(frame, detail, app);
         }
+        Tab::Copy => {
+            if let Some(copybook) = app.copybook() {
+                copybook_view::draw(frame, body, copybook);
+            }
+        }
     }
     draw_status(frame, status, app);
     if app.show_help {
-        draw_help(frame);
+        draw_help(frame, app);
     }
 }
 
@@ -79,18 +93,31 @@ fn draw_tabs(frame: &mut Frame, area: Rect, app: &App) {
             Span::from(format!(" {label} ")).dim()
         }
     };
-    let tabs = Line::from(vec![
-        Span::from(" "),
-        tab("Tasks".into(), app.tab == Tab::Tasks),
-        Span::from(" "),
-        tab("Chart".into(), app.tab == Tab::Chart),
-        Span::from(" "),
-        tab(
-            format!("Decisions ({})", app.decisions().len()),
-            app.tab == Tab::Decisions,
-        ),
-    ]);
-    frame.render_widget(tabs, area);
+    let mut spans = Vec::new();
+    for shown in app.tabs() {
+        let label = match shown {
+            Tab::Tasks => "Tasks".to_owned(),
+            Tab::Chart => "Chart".to_owned(),
+            Tab::Decisions => format!("Decisions ({})", app.decisions().len()),
+            Tab::Copy => format!(
+                "Copy ({})",
+                app.copybook().map_or(0, |c| c.book().entries.len())
+            ),
+        };
+        spans.push(Span::from(" "));
+        spans.push(tab(label, app.tab == *shown));
+    }
+    frame.render_widget(Line::from(spans), area);
+    if app.tab == Tab::Copy
+        && let Some(copybook) = app.copybook()
+    {
+        frame.render_widget(
+            Line::from(format!("{} ", copybook_view::filters(copybook)))
+                .right_aligned()
+                .dim(),
+            area,
+        );
+    }
     if app.tab == Tab::Chart && app.hide_finished {
         frame.render_widget(
             Line::from("done and dropped hidden ").right_aligned().dim(),
@@ -120,7 +147,7 @@ fn draw_tabs(frame: &mut Frame, area: Rect, app: &App) {
     }
 }
 
-fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
+fn graph_counts(app: &App) -> Vec<Span<'_>> {
     let graph = app.graph();
     let mut spans = vec![Span::from(" "), graph.name.clone().bold(), Span::from("  ")];
     for state in STATES {
@@ -132,6 +159,14 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
         format!("{READY_MARK} ready {}", app.ready_count()),
         Style::new().fg(Color::Cyan),
     ));
+    spans
+}
+
+fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
+    let spans = match (app.tab, app.copybook()) {
+        (Tab::Copy, Some(copybook)) => copybook_view::counts(copybook),
+        _ => graph_counts(app),
+    };
     let loaded = format!(" {} ", app.loaded);
     let [counts, clock] = Layout::horizontal([
         Constraint::Min(0),
@@ -143,37 +178,37 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
+    let errors = app.errors();
     let line = if app.typing_filter {
         Line::from(vec![
-            Span::from(format!(" /{}", app.text_filter)),
+            Span::from(format!(" /{}", app.active_text_filter())),
             Span::from("▏").fg(Color::Cyan),
             Span::from("  Enter keeps the filter · Esc clears it").dim(),
         ])
-    } else if let Some(error) = &app.error {
-        Line::from(format!(" {error}")).fg(Color::Red)
+    } else if !errors.is_empty() {
+        Line::from(format!(" {}", errors.join(" · "))).fg(Color::Red)
     } else {
+        let common = if app.tabs().len() > 1 {
+            " q quit · ? help · Tab next tab"
+        } else {
+            " q quit · ? help"
+        };
         let keys = match app.tab {
             Tab::Tasks => {
-                " q quit · ? help · Tab next tab · j/k move · f state · r ready only · / filter · Esc clear filters · s sort"
+                " · j/k move · f state · r ready only · / filter · Esc clear filters · s sort"
             }
-            Tab::Chart => {
-                " q quit · ? help · Tab next tab · h/j/k/l move · Enter show in Tasks · d hide done and dropped"
+            Tab::Chart => " · h/j/k/l move · Enter show in Tasks · d hide done and dropped",
+            Tab::Decisions => " · j/k move",
+            Tab::Copy => {
+                " · j/k move · f status · a audience · p pending only · / filter · Esc clear filters · c check"
             }
-            Tab::Decisions => " q quit · ? help · Tab next tab · j/k move",
         };
-        Line::from(keys).dim()
+        Line::from(format!("{common}{keys}")).dim()
     };
     frame.render_widget(line, area);
 }
 
-const HELP: [(&str, &str); 14] = [
-    (
-        "j / k, ↓ / ↑",
-        "move; in the chart, to the nearest box a row down or up",
-    ),
-    ("h / l, ← / →", "chart: move along a row"),
-    ("Home / End", "first / last"),
-    ("Tab", "next tab: tasks, chart, decisions"),
+const GRAPH_HELP: [(&str, &str); 7] = [
     (
         "f",
         "state filter: all, in_progress, review, blocked, todo, done, dropped",
@@ -187,24 +222,82 @@ const HELP: [(&str, &str); 14] = [
     ),
     ("Enter", "chart: show the selected task in the Tasks tab"),
     ("d", "chart: hide done and dropped tasks"),
-    ("?", "this help; any key but q closes it"),
-    ("q", "quit"),
-    (READY_MARK, "ready: todo, and every dep done or dropped"),
 ];
 
-fn draw_help(frame: &mut Frame) {
-    let lines: Vec<Line> = HELP
+const COPY_HELP: [(&str, &str); 6] = [
+    (
+        "f",
+        "copy: status filter: all, draft, proposed, approved, kept, applied",
+    ),
+    ("a", "copy: audience filter: all, customer, staff"),
+    ("p", "copy: show only approved entries, pending apply"),
+    (
+        "/",
+        "copy: filter on ID, current text and proposals; Enter keeps it",
+    ),
+    (
+        "Esc",
+        "copy: clear every filter: text, status, audience, pending",
+    ),
+    ("c", "copy: look for the selected entry's text in its file"),
+];
+
+fn help_rows(app: &App) -> Vec<(&'static str, String)> {
+    let mut rows = Vec::new();
+    if app.has_graph() {
+        rows.push((
+            "j / k, ↓ / ↑",
+            "move; in the chart, to the nearest box a row down or up".to_owned(),
+        ));
+        rows.push(("h / l, ← / →", "chart: move along a row".to_owned()));
+    } else {
+        rows.push(("j / k, ↓ / ↑", "move".to_owned()));
+    }
+    rows.push(("Home / End", "first / last".to_owned()));
+    if app.tabs().len() > 1 {
+        let names: Vec<&str> = app
+            .tabs()
+            .iter()
+            .map(|tab| match tab {
+                Tab::Tasks => "tasks",
+                Tab::Chart => "chart",
+                Tab::Decisions => "decisions",
+                Tab::Copy => "copy",
+            })
+            .collect();
+        rows.push(("Tab", format!("next tab: {}", names.join(", "))));
+    }
+    if app.has_graph() {
+        rows.extend(GRAPH_HELP.iter().map(|(k, w)| (*k, (*w).to_owned())));
+    }
+    if app.copybook().is_some() {
+        rows.extend(COPY_HELP.iter().map(|(k, w)| (*k, (*w).to_owned())));
+    }
+    rows.push(("?", "this help; any key but q closes it".to_owned()));
+    rows.push(("q", "quit".to_owned()));
+    if app.has_graph() {
+        rows.push((
+            READY_MARK,
+            "ready: todo, and every dep done or dropped".to_owned(),
+        ));
+    }
+    rows
+}
+
+fn draw_help(frame: &mut Frame, app: &App) {
+    let rows = help_rows(app);
+    let lines: Vec<Line> = rows
         .iter()
         .map(|(key, what)| {
             Line::from(vec![
                 Span::from(format!(" {key:<14}")).fg(Color::Cyan),
-                Span::from(*what),
+                Span::from(what.as_str()),
             ])
         })
         .collect();
     let area = frame.area();
     let width = 86.min(area.width);
-    let height = (HELP.len() as u16 + 2).min(area.height);
+    let height = (rows.len() as u16 + 2).min(area.height);
     let popup = Rect {
         x: area.x + (area.width - width) / 2,
         y: area.y + (area.height - height) / 2,
@@ -219,7 +312,7 @@ fn draw_help(frame: &mut Frame) {
 }
 
 /// The first line of a multi-line text, with `…` when more lines follow.
-fn first_line(text: &str) -> String {
+pub fn first_line(text: &str) -> String {
     let mut lines = text.lines();
     let first = lines.next().unwrap_or_default();
     if lines.next().is_some() {
@@ -322,13 +415,13 @@ fn draw_task_list(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_stateful_widget(list, area, &mut state);
 }
 
-fn field<'a>(label: &str, value: impl Into<Vec<Span<'a>>>) -> Line<'a> {
+pub fn field<'a>(label: &str, value: impl Into<Vec<Span<'a>>>) -> Line<'a> {
     let mut spans = vec![Span::from(format!("{label:<11} ")).dim()];
     spans.extend(value.into());
     Line::from(spans)
 }
 
-fn text_or_dash(value: Option<&str>) -> Vec<Span<'_>> {
+pub fn text_or_dash(value: Option<&str>) -> Vec<Span<'_>> {
     vec![match value {
         Some(text) => Span::from(text),
         None => Span::from("—").dim(),
@@ -390,28 +483,33 @@ fn draw_task_detail(frame: &mut Frame, area: Rect, app: &App) {
         field("updated", text_or_dash(Some(&task.updated_at))),
         Line::default(),
     ];
-    if task.notes.is_empty() {
-        lines.push(Line::from("no notes").dim());
-    } else {
-        lines.push(Line::from("notes, newest first").dim());
-        for note in task.notes.iter().rev() {
-            let mut spans = vec![Span::from(note.at.as_str()).dim()];
-            if let Some(by) = &note.by {
-                spans.push(Span::from(format!(" {by}")).fg(Color::Cyan));
-            }
-            let mut text = Text::from(note.text.as_str()).lines.into_iter();
-            spans.push(Span::from(": "));
-            spans.extend(text.next().map(|l| l.spans).unwrap_or_default());
-            lines.push(Line::from(spans));
-            lines.extend(text);
-        }
-    }
+    lines.extend(note_lines(&task.notes));
     frame.render_widget(
         Paragraph::new(Text::from(lines))
             .block(block)
             .wrap(Wrap { trim: false }),
         area,
     );
+}
+
+/// Notes newest first, a row per line of each, or "no notes".
+pub fn note_lines(notes: &[Note]) -> Vec<Line<'_>> {
+    if notes.is_empty() {
+        return vec![Line::from("no notes").dim()];
+    }
+    let mut lines = vec![Line::from("notes, newest first").dim()];
+    for note in notes.iter().rev() {
+        let mut spans = vec![Span::from(note.at.as_str()).dim()];
+        if let Some(by) = &note.by {
+            spans.push(Span::from(format!(" {by}")).fg(Color::Cyan));
+        }
+        let mut text = Text::from(note.text.as_str()).lines.into_iter();
+        spans.push(Span::from(": "));
+        spans.extend(text.next().map(|l| l.spans).unwrap_or_default());
+        lines.push(Line::from(spans));
+        lines.extend(text);
+    }
+    lines
 }
 
 pub fn draw_picker(frame: &mut Frame, names: &[String], selected: usize, dir: &str) {

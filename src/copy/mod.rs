@@ -1,7 +1,7 @@
-mod check;
+pub(crate) mod check;
 pub mod model;
 mod placeholder;
-mod render;
+pub(crate) mod render;
 
 use std::path::Path;
 

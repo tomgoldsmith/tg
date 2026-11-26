@@ -13,8 +13,8 @@ use crate::tui::source::Source;
 use crate::tui::ui;
 use crate::tui::{chart, chart_view};
 
-const WIDTH: u16 = 120;
-const HEIGHT: u16 = 30;
+pub(super) const WIDTH: u16 = 120;
+pub(super) const HEIGHT: u16 = 30;
 /// Where the list pane ends at 120 columns: 40% of the width.
 const LIST_WIDTH: usize = 48;
 
@@ -61,13 +61,13 @@ fn save_diamond(store: &Store) {
         .unwrap();
 }
 
-fn terminal(app: &App) -> Terminal<TestBackend> {
+pub(super) fn terminal(app: &App) -> Terminal<TestBackend> {
     let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
     terminal.draw(|frame| ui::draw(frame, app)).unwrap();
     terminal
 }
 
-fn screen(app: &App) -> Vec<String> {
+pub(super) fn screen(app: &App) -> Vec<String> {
     let terminal = terminal(app);
     let buffer = terminal.backend().buffer();
     (0..HEIGHT)
@@ -75,7 +75,7 @@ fn screen(app: &App) -> Vec<String> {
         .collect()
 }
 
-fn press(app: &mut App, keys: &[KeyCode]) {
+pub(super) fn press(app: &mut App, keys: &[KeyCode]) {
     for key in keys {
         app.on_key(KeyEvent::new(*key, KeyModifiers::NONE));
     }
