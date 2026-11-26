@@ -1,9 +1,12 @@
+mod check;
 pub mod model;
 mod placeholder;
 mod render;
 
-use anyhow::{Context, Result, bail};
-use serde_json::json;
+use std::path::Path;
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::{Value, json};
 
 use crate::cli::{CopyCommand, EntryChanges, EntryField};
 use crate::model::{Note, now, validate_name};
@@ -266,6 +269,94 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
             })?;
             Ok(Output::new(to_json(&entry), format!("noted on {id}")))
         }
+        CopyCommand::Check { ids } => {
+            let book = store.read(name)?;
+            let entries: Vec<&Entry> = if ids.is_empty() {
+                book.entries
+                    .iter()
+                    .filter(|e| e.status != Status::Applied)
+                    .collect()
+            } else {
+                ids.iter().map(|id| book.entry(id)).collect::<Result<_>>()?
+            };
+            let root = Path::new(&book.root);
+            let checked: Vec<(&Entry, check::Check)> = entries
+                .into_iter()
+                .map(|e| (e, check::check(root, &e.file, &e.text)))
+                .collect();
+            let json: Vec<Value> = checked
+                .iter()
+                .map(|(e, c)| {
+                    json!({ "id": e.id, "file": e.file, "text": e.text, "check": to_json(c) })
+                })
+                .collect();
+            let human = if checked.is_empty() {
+                "no entries to check".to_owned()
+            } else {
+                render::check_table(&checked)
+            };
+            Ok(Output::new(json!(json), human))
+        }
+        CopyCommand::Pending => {
+            let book = store.read(name)?;
+            let root = Path::new(&book.root);
+            let mut json = Vec::new();
+            let mut items = Vec::new();
+            for entry in book.entries.iter().filter(|e| e.status == Status::Approved) {
+                let new_text = approved_text(entry)?;
+                let check = check::check(root, &entry.file, &entry.text);
+                json.push(json!({
+                    "id": entry.id,
+                    "file": entry.file,
+                    "kind": entry.kind,
+                    "audience": entry.audience,
+                    "task": entry.task,
+                    "text": entry.text,
+                    "new_text": new_text,
+                    "check": to_json(&check),
+                }));
+                items.push((entry, new_text, check));
+            }
+            let human = if items.is_empty() {
+                "no approved entries".to_owned()
+            } else {
+                render::pending(&items)
+            };
+            Ok(Output::new(json!(json), human))
+        }
+        CopyCommand::Applied { id, sha, force } => {
+            let entry = store.update(name, |book| {
+                let root = Path::new(&book.root).to_path_buf();
+                let entry = book.entry_mut(&id)?;
+                if entry.status != Status::Approved {
+                    bail!(
+                        "{id} is {}, not approved: only an approved entry can be applied",
+                        entry.status
+                    );
+                }
+                let new_text = approved_text(entry)?.to_owned();
+                let problems = check::applied_problems(&root, &entry.file, &entry.text, &new_text);
+                if !problems.is_empty() && !force {
+                    bail!(
+                        "cannot mark {id} applied: {}. Change the code first, point --file at the right file with `tg copy set {id} --file`, or pass --force",
+                        problems.join("; ")
+                    );
+                }
+                entry.text = new_text;
+                entry.status = Status::Applied;
+                entry.applied_sha = Some(sha);
+                entry.applied_at = Some(now());
+                entry.touch();
+                Ok(entry.clone())
+            })?;
+            Ok(Output::new(
+                to_json(&entry),
+                format!(
+                    "{id} applied in {}",
+                    entry.applied_sha.as_deref().unwrap_or("")
+                ),
+            ))
+        }
         CopyCommand::Rm { id } => {
             let entry = store.update(name, |book| {
                 book.entry(&id)?;
@@ -296,6 +387,17 @@ fn update_entry(
         change(entry)?;
         entry.touch();
         Ok(entry.clone())
+    })
+}
+
+/// The approved proposal's text; an approved entry whose proposal is gone was edited by hand.
+fn approved_text(entry: &Entry) -> Result<&str> {
+    entry.approved_text().ok_or_else(|| {
+        anyhow!(
+            "{} is approved, but its approved proposal {:?} is not among its proposals",
+            entry.id,
+            entry.approved
+        )
     })
 }
 

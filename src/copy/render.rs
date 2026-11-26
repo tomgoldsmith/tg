@@ -1,5 +1,6 @@
 use std::fmt::Write;
 
+use super::check::{Check, Outcome, lines_phrase};
 use super::model::Entry;
 use crate::render::{one_line, table, truncate};
 
@@ -100,4 +101,58 @@ pub fn entry_detail(entry: &Entry) -> String {
     }
     out.pop();
     out
+}
+
+/// One cell's worth: the outcome, the lines it was found on, and where else it turned up.
+pub fn check_summary(check: &Check) -> String {
+    let mut out = match check.result {
+        Outcome::Found => format!("found ({})", lines_phrase(&check.lines)),
+        Outcome::Multiple => format!("multiple({}): {}", check.count, lines_phrase(&check.lines)),
+        Outcome::Missing => "missing".to_owned(),
+    };
+    if let Some(candidates) = check
+        .candidates
+        .as_ref()
+        .filter(|_| check.result == Outcome::Missing)
+    {
+        if candidates.is_empty() {
+            out.push_str("; not elsewhere in the repo");
+        } else {
+            let places: Vec<String> = candidates
+                .iter()
+                .map(|c| format!("{}:{}", c.file, c.line))
+                .collect();
+            let _ = write!(out, "; candidates {}", places.join(", "));
+        }
+    }
+    if let Some(error) = &check.error {
+        let _ = write!(out, " ({})", one_line(error));
+    }
+    out
+}
+
+pub fn check_table(checked: &[(&Entry, Check)]) -> String {
+    let rows: Vec<Vec<String>> = checked
+        .iter()
+        .map(|(e, c)| vec![e.id.clone(), one_line(&e.file), check_summary(c)])
+        .collect();
+    table(&["ID", "FILE", "RESULT"], &rows)
+}
+
+/// Each approved entry as a block holding its full current and new wording.
+pub fn pending(items: &[(&Entry, &str, Check)]) -> String {
+    let blocks: Vec<String> = items
+        .iter()
+        .map(|(entry, new_text, check)| {
+            format!(
+                "{}  {}  {}\n  text  {}\n  new   {}",
+                entry.id,
+                one_line(&entry.file),
+                check_summary(check),
+                indented(&entry.text, 8),
+                indented(new_text, 8)
+            )
+        })
+        .collect();
+    blocks.join("\n\n")
 }

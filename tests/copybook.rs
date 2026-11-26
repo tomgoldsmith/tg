@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use assert_cmd::Command;
@@ -57,6 +57,12 @@ impl Env {
             .expect("book file is JSON")
     }
 
+    fn write(&self, file: &str, content: &str) {
+        let path = self.repo.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+
     fn add(&self, id: &str, text: &str, file: &str) {
         self.run(&[
             "copy",
@@ -80,6 +86,17 @@ fn ids(value: &Value) -> Vec<String> {
         .iter()
         .map(|e| e["id"].as_str().expect("id").to_owned())
         .collect()
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .stdout(Stdio::null())
+        .status()
+        .expect("git runs");
+    assert!(status.success(), "git {args:?}");
 }
 
 #[test]
@@ -596,4 +613,178 @@ fn note_appends_and_rm_removes() {
     assert_eq!(removed["removed"]["id"], "E1");
     assert_eq!(ids(&env.file()["entries"]), ["E2"]);
     assert!(env.fails(&["copy", "rm", "E1"]).contains("no entry E1"));
+}
+
+fn approve(env: &Env, id: &str, text: &str) {
+    env.run(&["copy", "propose", id, text, "--by", "writer", "--force"]);
+    env.run(&["copy", "approve", id, "--by", "tom"]);
+}
+
+fn check_of(env: &Env, id: &str) -> Value {
+    let all = env.json(&["copy", "check", id]);
+    assert_eq!(all[0]["id"], id);
+    all[0]["check"].clone()
+}
+
+#[test]
+fn check_reports_found_multiple_and_missing_with_a_git_grep_candidate() {
+    let env = Env::new();
+    git(env.repo.path(), &["init", "-q"]);
+    env.write(
+        "src/a.tsx",
+        "<Button>Save</Button>\n<p>{t('Carry ' + size + ' now')}</p>\n<Button>Save</Button>\n",
+    );
+    env.write("src/b.tsx", "export const x = 1\n");
+    env.write(
+        "src/moved.tsx",
+        "\n\nconst m = `Your case moved to ${stage} today`\n",
+    );
+    git(env.repo.path(), &["add", "-A"]);
+    env.add("SAVE", "Save", "src/a.tsx");
+    env.add("CARRY", "Carry {size} now", "src/a.tsx");
+    env.add("MOVED", "Your case moved to {stage} today", "src/b.tsx");
+    env.add("GONE", "Not anywhere", "src/b.tsx");
+
+    let found = check_of(&env, "CARRY");
+    assert_eq!(found["result"], "found");
+    assert_eq!(found["count"], 1);
+    assert_eq!(found["lines"], json!([2]));
+
+    let multiple = check_of(&env, "SAVE");
+    assert_eq!(multiple["result"], "multiple");
+    assert_eq!(multiple["count"], 2);
+    assert_eq!(multiple["lines"], json!([1, 3]));
+
+    let missing = check_of(&env, "MOVED");
+    assert_eq!(missing["result"], "missing");
+    assert_eq!(missing["count"], 0);
+    assert_eq!(
+        missing["candidates"],
+        json!([{ "file": "src/moved.tsx", "line": 3 }])
+    );
+    assert_eq!(check_of(&env, "GONE")["candidates"], json!([]));
+
+    let human = env
+        .tg()
+        .args(["copy", "check"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let human = String::from_utf8(human).unwrap();
+    assert!(human.contains("found (line 2)"), "{human}");
+    assert!(human.contains("multiple(2): lines 1, 3"), "{human}");
+    assert!(
+        human.contains("missing; candidates src/moved.tsx:3"),
+        "{human}"
+    );
+
+    env.run(&["copy", "set", "MOVED", "--file", "src/moved.tsx"]);
+    assert_eq!(check_of(&env, "MOVED")["result"], "found");
+}
+
+#[test]
+fn check_outside_a_git_repo_says_why_no_search_ran() {
+    let env = Env::new();
+    env.add("E1", "Save", "src/a.tsx");
+    let check = check_of(&env, "E1");
+    assert_eq!(check["result"], "missing");
+    assert_eq!(check["candidates"], json!(null));
+    let error = check["error"].as_str().unwrap();
+    assert!(error.contains("cannot read src/a.tsx"), "{error}");
+    assert!(error.contains("no repo search"), "{error}");
+}
+
+#[test]
+fn check_skips_applied_entries_unless_named() {
+    let env = Env::new();
+    env.write("a.tsx", "Save changes\n");
+    env.add("E1", "Save", "a.tsx");
+    env.add("E2", "Cancel", "a.tsx");
+    approve(&env, "E1", "Save changes");
+    env.run(&["copy", "applied", "E1", "--sha", "abc1234"]);
+    assert_eq!(ids(&env.json(&["copy", "check"])), ["E2"]);
+    assert_eq!(check_of(&env, "E1")["result"], "found");
+    assert!(env.fails(&["copy", "check", "E9"]).contains("no entry E9"));
+}
+
+#[test]
+fn pending_lists_approved_entries_with_new_text_and_check() {
+    let env = Env::new();
+    env.write("src/a.tsx", "<Button>Save</Button>\n");
+    env.add("E1", "Save", "src/a.tsx");
+    env.add("E2", "Cancel", "src/a.tsx");
+    env.add("E3", "Close", "src/a.tsx");
+    approve(&env, "E1", "Save changes");
+    env.run(&["copy", "propose", "E2", "Discard", "--by", "writer"]);
+    env.run(&["copy", "keep", "E3", "--by", "tom"]);
+
+    let pending = env.json(&["copy", "pending"]);
+    assert_eq!(ids(&pending), ["E1"]);
+    assert_eq!(pending[0]["file"], "src/a.tsx");
+    assert_eq!(pending[0]["text"], "Save");
+    assert_eq!(pending[0]["new_text"], "Save changes");
+    assert_eq!(pending[0]["check"]["result"], "found");
+    assert_eq!(pending[0]["check"]["lines"], json!([1]));
+}
+
+#[test]
+fn applied_refuses_until_the_new_text_is_in_the_file_then_updates_text() {
+    let env = Env::new();
+    env.write("src/a.tsx", "<Button>Save</Button>\n");
+    env.add("E1", "Save", "src/a.tsx");
+    let err = env.fails(&["copy", "applied", "E1", "--sha", "abc1234"]);
+    assert!(err.contains("E1 is draft, not approved"), "{err}");
+
+    approve(&env, "E1", "Save changes");
+    let err = env.fails(&["copy", "applied", "E1", "--sha", "abc1234"]);
+    assert!(err.contains("the new text is not in src/a.tsx"), "{err}");
+    assert!(
+        err.contains("the old text is still in src/a.tsx (line 1)"),
+        "{err}"
+    );
+    assert_eq!(env.file()["entries"][0]["status"], "approved");
+    assert_eq!(env.file()["entries"][0]["text"], "Save");
+
+    env.write(
+        "src/a.tsx",
+        "<Button>Save changes</Button>\n<Button>Save</Button>\n",
+    );
+    let err = env.fails(&["copy", "applied", "E1", "--sha", "abc1234"]);
+    assert!(!err.contains("the new text"), "{err}");
+    assert!(
+        err.contains("the old text is still in src/a.tsx (line 2)"),
+        "{err}"
+    );
+
+    env.write("src/a.tsx", "<Button>Save changes</Button>\n");
+    let applied = env.json(&["copy", "applied", "E1", "--sha", "abc1234"]);
+    assert_eq!(applied["status"], "applied");
+    assert_eq!(applied["text"], "Save changes");
+    assert_eq!(applied["applied_sha"], "abc1234");
+    assert!(applied["applied_at"].is_string());
+    assert_eq!(applied["approved"], 1);
+    assert_eq!(env.json(&["copy", "pending"]), json!([]));
+}
+
+#[test]
+fn applied_counts_placeholders_as_wildcards_and_force_overrides() {
+    let env = Env::new();
+    env.write("a.ts", "t(`Carry ${size} now`)\n");
+    env.add("E1", "Carry {size} now", "a.ts");
+    approve(&env, "E1", "This email carries {size}");
+    let err = env.fails(&["copy", "applied", "E1", "--sha", "f00"]);
+    assert!(err.contains("the new text is not in a.ts"), "{err}");
+
+    env.write("a.ts", "t(`This email carries ${formatBytes(size)}`)\n");
+    let applied = env.json(&["copy", "applied", "E1", "--sha", "f00"]);
+    assert_eq!(applied["text"], "This email carries {size}");
+
+    env.write("b.ts", "nothing here\n");
+    env.add("E2", "Close", "b.ts");
+    approve(&env, "E2", "Close window");
+    let forced = env.json(&["copy", "applied", "E2", "--sha", "f00", "--force"]);
+    assert_eq!(forced["status"], "applied");
+    assert_eq!(forced["text"], "Close window");
 }

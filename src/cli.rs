@@ -235,6 +235,26 @@ pub enum CopyCommand {
     /// Everything about one entry, including every proposal
     Show { id: String },
 
+    /// Look for each entry's current text in its file
+    Check {
+        /// Entries to check; every entry not yet applied when none are given
+        ids: Vec<String>,
+    },
+
+    /// Approved entries with their new text: the worklist for applying them
+    Pending,
+
+    /// Record that an approved entry's new text is in the code
+    Applied {
+        id: String,
+        /// The commit that changed the code
+        #[arg(long)]
+        sha: String,
+        /// Record it even though the file does not show the change
+        #[arg(long)]
+        force: bool,
+    },
+
     /// Remove an entry
     Rm { id: String },
 }
