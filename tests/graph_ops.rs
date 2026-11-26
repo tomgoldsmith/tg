@@ -145,29 +145,36 @@ fn add_with_itself_as_a_dep_is_refused_as_a_cycle() {
 }
 
 #[test]
-fn worktree_is_stored_as_an_absolute_path() {
+fn worktree_is_stored_as_an_absolute_path_with_symlinks_left_as_given() {
     let env = Env::new();
     let cwd = tempfile::tempdir().unwrap();
     std::fs::create_dir(cwd.path().join("wt")).unwrap();
     let cwd_real = std::fs::canonicalize(cwd.path()).unwrap();
+    let worktree = |args: &[&str]| {
+        let out = env
+            .tg()
+            .current_dir(cwd.path())
+            .arg("--json")
+            .args(args)
+            .assert()
+            .success();
+        let task: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        task["worktree"].clone()
+    };
 
-    let out = env
-        .tg()
-        .current_dir(cwd.path())
-        .args(["--json", "add", "A", "a", "--worktree", "./wt/../wt"])
-        .assert()
-        .success();
-    let task: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
-    assert_eq!(task["worktree"], json!(cwd_real.join("wt")));
+    assert_eq!(
+        worktree(&["add", "A", "a", "--worktree", "wt"]),
+        json!(cwd_real.join("wt"))
+    );
+    assert_eq!(
+        worktree(&["set", "A", "--worktree", "not-yet"]),
+        json!(cwd_real.join("not-yet"))
+    );
 
-    let out = env
-        .tg()
-        .current_dir(cwd.path())
-        .args(["--json", "set", "A", "--worktree", "not-yet"])
-        .assert()
-        .success();
-    let task: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
-    assert_eq!(task["worktree"], json!(cwd_real.join("not-yet")));
+    let link = cwd.path().join("link");
+    std::os::unix::fs::symlink(cwd.path().join("wt"), &link).unwrap();
+    let link = link.to_str().unwrap();
+    assert_eq!(worktree(&["set", "A", "--worktree", link]), json!(link));
 }
 
 #[test]
@@ -256,20 +263,48 @@ fn graph_draws_dep_to_dependent_edges_with_state_labels() {
 }
 
 #[test]
-fn line_breaks_in_titles_and_notes_stay_on_one_line_of_the_table() {
+fn line_breaks_in_free_text_stay_on_one_line_of_the_table() {
     let env = Env::new();
-    env.run(&["add", "A", "first\nsecond"]);
-    env.run(&["note", "A", "line one\r\nline two", "--by", "em"]);
+    env.run(&[
+        "add",
+        "A",
+        "first\nsecond",
+        "--owner",
+        "eng\n1",
+        "--repo",
+        "web\napp",
+        "--branch",
+        "feat\na",
+        "--worktree",
+        "/wt\na",
+    ]);
+    env.run(&["note", "A", "line one\r\nline two", "--by", "e\nm"]);
     let list = env.tg().arg("list").assert().success();
     let list = String::from_utf8_lossy(&list.get_output().stdout).into_owned();
     assert_eq!(list.lines().count(), 2, "{list}");
     assert!(list.contains("first second"), "{list}");
+    assert!(list.contains("feat a"), "{list}");
 
     let show = env.tg().args(["show", "A"]).assert().success();
     let show = String::from_utf8_lossy(&show.get_output().stdout).into_owned();
     assert!(show.starts_with("A  first second\n"), "{show}");
-    assert!(show.contains(" em: line one line two\n"), "{show}");
+    for line in [
+        "owner      eng 1\n",
+        "repo       web app\n",
+        "branch     feat a\n",
+        "worktree   /wt a\n",
+    ] {
+        assert!(show.contains(line), "{line:?} in {show}");
+    }
+    assert!(show.contains(" e m: line one line two\n"), "{show}");
     assert_eq!(env.file()["tasks"][0]["title"], "first\nsecond");
+
+    env.run(&["decide", "use\nPostgres", "--by", "e\nm", "--default"]);
+    env.run(&["rule", "D1", "--by", "t\nom"]);
+    let decisions = env.tg().arg("decisions").assert().success();
+    let decisions = String::from_utf8_lossy(&decisions.get_output().stdout).into_owned();
+    assert_eq!(decisions.lines().count(), 2, "{decisions}");
+    assert!(decisions.contains("e m, ruled by t om"), "{decisions}");
 }
 
 #[test]

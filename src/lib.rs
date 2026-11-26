@@ -100,14 +100,12 @@ fn apply_changes(task: &mut Task, changes: Changes) -> Result<()> {
     Ok(())
 }
 
-/// A worktree path as stored: canonical when it exists, otherwise joined to the current directory,
-/// so it still points at the same place when read from another directory.
+/// A worktree path as stored: joined to the current directory, so it still points at the same
+/// place when read from another directory. Symlinks are left as given, so a path is stored the
+/// same way before and after the worktree exists.
 fn absolute_worktree(path: String) -> Result<String> {
-    let absolute = match std::fs::canonicalize(&path) {
-        Ok(canonical) => canonical,
-        Err(_) => std::path::absolute(&path)
-            .with_context(|| format!("cannot make the worktree path {path} absolute"))?,
-    };
+    let absolute = std::path::absolute(&path)
+        .with_context(|| format!("cannot make the worktree path {path} absolute"))?;
     match absolute.into_os_string().into_string() {
         Ok(absolute) => Ok(absolute),
         Err(absolute) => bail!("the worktree path {} is not UTF-8", absolute.display()),

@@ -329,3 +329,83 @@ fn a_reader_that_stops_early_gets_no_panic() {
         assert!(out.status.success(), "{args:?}");
     }
 }
+
+const FULL_GRAPH: &str = r#"{
+  "version": 1,
+  "name": "g",
+  "created_at": "2026-01-01T00:00:00Z",
+  "tasks": [
+    {
+      "id": "A",
+      "title": "every field",
+      "state": "review",
+      "repo": "api",
+      "branch": "feat/a",
+      "worktree": "/work/api-a",
+      "head": "1a2b3c4d5e",
+      "pr": 101,
+      "owner": "eng-1",
+      "deps": ["B"],
+      "notes": [
+        { "at": "2026-01-01T00:01:00Z", "by": "eng-1", "text": "with a by" },
+        { "at": "2026-01-01T00:02:00Z", "by": null, "text": "without one" }
+      ],
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:02:00Z"
+    },
+    {
+      "id": "B",
+      "title": "no optional fields",
+      "state": "done",
+      "deps": [],
+      "notes": [],
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "D1",
+      "at": "2026-01-01T00:03:00Z",
+      "by": "em",
+      "text": "ruled after a default",
+      "status": "ruled",
+      "tasks": ["A"],
+      "ruled_at": "2026-01-01T00:04:00Z",
+      "ruled_by": "tom"
+    },
+    {
+      "id": "D2",
+      "at": "2026-01-01T00:05:00Z",
+      "by": "em",
+      "text": "never ruled",
+      "status": "live-default",
+      "tasks": []
+    }
+  ]
+}
+"#;
+
+#[test]
+fn a_file_with_every_field_set_and_absent_optionals_loads_and_saves() {
+    let env = Env::new();
+    std::fs::write(env.graph_file(), FULL_GRAPH).unwrap();
+
+    for args in [&["list"][..], &["show", "A"], &["decisions"], &["blocked"]] {
+        env.run(args);
+    }
+    let task = env.json(&["show", "A"]);
+    assert_eq!(task["worktree"], "/work/api-a");
+    assert_eq!(task["pr"], 101);
+    assert_eq!(task["notes"][1]["by"], serde_json::json!(null));
+
+    Store::new(env.home.path()).update("g", |_| Ok(())).unwrap();
+    env.run(&["rule", "D2", "--by", "tom"]);
+
+    let file = env.file();
+    let expected: serde_json::Value = serde_json::from_str(FULL_GRAPH).unwrap();
+    assert_eq!(file["tasks"][0], expected["tasks"][0]);
+    assert_eq!(file["tasks"][1]["repo"], serde_json::json!(null));
+    assert_eq!(file["decisions"][0], expected["decisions"][0]);
+    assert_eq!(file["decisions"][1]["ruled_by"], "tom");
+}

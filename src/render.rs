@@ -64,12 +64,11 @@ pub fn task_table(tasks: &[&Task]) -> String {
                 t.state.to_string(),
                 truncate(&t.title, TITLE_WIDTH),
                 t.deps.join(","),
-                t.branch.clone().unwrap_or_default(),
+                t.branch.as_deref().map(one_line).unwrap_or_default(),
                 t.head
                     .as_deref()
-                    .map(short_head)
-                    .unwrap_or_default()
-                    .to_owned(),
+                    .map(|h| one_line(short_head(h)))
+                    .unwrap_or_default(),
                 t.pr.map(|n| format!("#{n}")).unwrap_or_default(),
             ]
         })
@@ -112,8 +111,8 @@ pub fn decision_table(decisions: &[Decision]) -> String {
         .iter()
         .map(|d| {
             let by = match &d.ruled_by {
-                Some(ruler) => format!("{}, ruled by {ruler}", d.by),
-                None => d.by.clone(),
+                Some(ruler) => format!("{}, ruled by {}", one_line(&d.by), one_line(ruler)),
+                None => one_line(&d.by),
             };
             vec![
                 d.id.clone(),
@@ -135,11 +134,11 @@ pub fn task_detail(graph: &Graph, task: &Task) -> String {
         }
     };
     field("state", Some(task.state.to_string()));
-    field("owner", task.owner.clone());
-    field("repo", task.repo.clone());
-    field("branch", task.branch.clone());
-    field("worktree", task.worktree.clone());
-    field("head", task.head.clone());
+    field("owner", task.owner.as_deref().map(one_line));
+    field("repo", task.repo.as_deref().map(one_line));
+    field("branch", task.branch.as_deref().map(one_line));
+    field("worktree", task.worktree.as_deref().map(one_line));
+    field("head", task.head.as_deref().map(one_line));
     field("pr", task.pr.map(|n| format!("#{n}")));
     let deps: Vec<String> = task
         .deps
@@ -163,7 +162,7 @@ pub fn task_detail(graph: &Graph, task: &Task) -> String {
             let by = note
                 .by
                 .as_deref()
-                .map(|b| format!(" {b}"))
+                .map(|b| format!(" {}", one_line(b)))
                 .unwrap_or_default();
             let _ = writeln!(out, "    {}{by}: {}", note.at, one_line(&note.text));
         }

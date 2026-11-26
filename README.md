@@ -43,7 +43,7 @@ tg graph > billing.mmd
 |---|---|
 | `tg init <name>` | Create a graph; fails if it exists |
 | `tg graphs` | List graphs in `$TG_HOME` |
-| `tg add <ID> <title> [--repo R] [--branch B] [--worktree P] [--owner O] [--dep ID]...` | Add a task in `todo`; fails if the ID exists, a dep is unknown or the task names itself as a dep. `--worktree` is stored as an absolute path: canonical when it exists, otherwise joined to the current directory |
+| `tg add <ID> <title> [--repo R] [--branch B] [--worktree P] [--owner O] [--dep ID]...` | Add a task in `todo`; fails if the ID exists, a dep is unknown or the task names itself as a dep. `--worktree` is stored as an absolute path, joined to the current directory with symlinks left as given, whether or not it exists yet |
 | `tg set <ID> [--state S] [--title T] [--repo R] [--branch B] [--worktree P] [--head SHA] [--pr N] [--owner O] [--clear FIELD]...` | Change only the given fields; `--worktree` is made absolute as for `add`. `--clear` takes `repo`, `branch`, `worktree`, `head`, `pr` or `owner` |
 | `tg dep add <ID> <DEP>` | Make ID wait for DEP. Refuses a cycle and names it: `A -> C -> B -> A`. Adding an existing edge changes nothing |
 | `tg dep rm <ID> <DEP>` | Remove the edge; fails if it is not there |
@@ -82,7 +82,7 @@ A task, printed by `add`, `set`, `note`, `dep add`, `dep rm`, and in arrays by `
   "state": "review",
   "title": "API endpoint",
   "updated_at": "2026-11-26T15:07:00Z",
-  "worktree": "../api-b"
+  "worktree": "/Users/em/src/api-b"
 }
 ```
 
