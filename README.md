@@ -57,7 +57,7 @@ tg graph > billing.mmd
 | `tg decide <text> --by WHO [--default] [--task ID]...` | Record decision D1, D2…; `--default` makes it a live default |
 | `tg decisions` | List decisions |
 | `tg rule <DID> --by WHO` | Turn a live default into a ruling |
-| `tg view` | Browse the graph in a read-only terminal viewer that reloads as the file changes; see [Viewer](#viewer). Refuses `--json` |
+| `tg view` | Browse the graph, a copybook or both in a read-only terminal viewer that reloads as the files change; see [Viewer](#viewer). Refuses `--json` |
 
 States: `todo`, `in_progress`, `review`, `blocked`, `done`, `dropped`. A `done` or `dropped` dep no longer holds anything up.
 
@@ -129,7 +129,7 @@ tg view --graph billing --book web
 
 The Tasks tab lists tasks with every dep before the tasks that wait for it; `●` marks the tasks `tg ready` would list. The detail pane shows every field, deps and dependents with their states, and notes newest first. The Decisions tab lists decisions with live defaults highlighted, and who ruled and when. Below 100 columns the list sits above the detail.
 
-The Copy tab lists entries in ID order with their status (draft dim, proposed yellow, approved green, kept blue, applied grey), audience, kind and current text; the header counts entries per status and how many are pending apply (approved). The detail pane shows the file, kind, audience and task, the current text in full, and below it the approved proposal, or the latest one while none is approved, with the words that differ highlighted. Then every proposal newest first, and the notes. `c` looks for the selected entry's text in its file, as `tg copy check` does, and shows the result until a reload changes that entry; the viewer never runs it on its own, because it reads project files. Below 100 columns the list sits above the detail.
+The Copy tab lists entries in ID order with their status (draft dim, proposed yellow, approved green, kept blue, applied grey), audience, kind and current text; the header counts entries per status and how many are pending apply (approved). The detail pane shows the file, kind, audience and task, who approved or kept it, the applied sha, the last check, the current text in full, and below it the approved proposal, or the latest one while none is approved, with the words that differ highlighted. Then every proposal newest first, and the notes. `c` looks for the selected entry's text in its file, as `tg copy check` does: the same matching, and the same [files root](#where-books-live), `TG_COPY_ROOT`, else the same place in the worktree `tg view` was started in when it belongs to the book's repo, else the book's root. The viewer has no `--root`. The check line names the root it read, as in `found (line 3) in ~/src/web-copy`, and stays until a reload changes that entry; the viewer never runs a check on its own, because it reads project files. Below 100 columns the list sits above the detail.
 
 The Chart tab stacks tasks top to bottom in dependency layers: a task sits one row below the deepest task it depends on, and lines run from each dep down to the tasks waiting for it. A row wider than the screen wraps onto extra lines. A dep that is not in the line of boxes directly above is named in the box as `↑ A, B` instead of drawn. The selected task's whole upstream and downstream chain stays bright and the rest is dimmed.
 
@@ -144,7 +144,7 @@ The Chart tab stacks tasks top to bottom in dependency layers: a task sits one r
 | `r` | Show only ready tasks |
 | `/` | Filter on ID and title; Copy: on ID, current text and proposals. `Enter` keeps it, `Esc` clears it |
 | `Esc` | Clear every filter: text, state and ready only; Copy: text, status, audience and pending only |
-| `c` | Copy: look for the selected entry's text in its file |
+| `c` | Copy: look for the selected entry's text in its file, under the root `tg copy check` would use |
 | `s` | Sort by dependencies, or by state: in_progress, review, blocked, todo, done, dropped |
 | `Enter` | Chart: show the selected task in the Tasks tab |
 | `d` | Chart: hide done and dropped tasks; their dependents move up |
@@ -153,7 +153,7 @@ The Chart tab stacks tasks top to bottom in dependency layers: a task sits one r
 
 ## Copybook
 
-A copybook stages changes to a project's user-facing copy. Each wording change otherwise pays the whole loop on its own: find the string, edit it, update the test that asserts it, run the checks, get it reviewed. In a copybook, agents capture each string, propose and approve new wording without touching code or running a build, and then one engineer applies every approved change in a single pass. The code stays the source of truth: nothing loads a copybook at run time, and `tg copy check` tells you when the book and the code disagree.
+A copybook stages changes to a project's user-facing copy. Each wording change otherwise pays the whole loop on its own: find the string, edit it, update the test that asserts it, run the checks, get it reviewed. In a copybook, agents capture each string, propose and approve new wording without touching code or running a build, and then one engineer applies every approved change in a single pass. The code stays the source of truth: nothing loads a copybook at run time, and `tg copy check` tells you when the book and the code disagree. `tg view --book <name>` browses a book read-only; see the Copy tab in [Viewer](#viewer).
 
 The workflow:
 
@@ -167,7 +167,7 @@ One file per project at `$TG_HOME/<book>.copy.json`, beside the graphs and under
 
 A book records the canonical path of the project repo as its `root`, with `..` and symlinks resolved, set by `tg copy init --root <path>` (the current directory by default). Every entry's `file` is relative to it. `add` and `set` refuse an absolute path or one that leads outside the root, and store the path with `.` and `..` resolved. When `check`, `pending` and `applied` read a file that a symlink takes outside the root they read from, they refuse it and say so in the check's `error`.
 
-`check`, `pending` and `applied` read each entry's file from a root they work out each time, and print it: as a `root` line in the human output and a `"root"` field in the JSON.
+`check`, `pending` and `applied` read each entry's file from a root they work out each time, and print it: as a `root` line in the human output and a `"root"` field in the JSON. The viewer's `c` key works it out the same way from the directory `tg view` was started in, without `--root`, and names it in the check line.
 
 1. `--root <path>`, or `TG_COPY_ROOT`, when given.
 2. Otherwise, when the current directory is inside a git worktree of the same repo as the book's root (`git rev-parse --git-common-dir` resolves to the same directory), the top level of that worktree, plus the book root's path below its own top level. An engineer applying copy in their own worktree checks their own files, while `pending` run from the main checkout still sees the code there.
