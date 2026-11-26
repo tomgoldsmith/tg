@@ -1,8 +1,10 @@
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use serde::Deserialize;
 
 use crate::model::{FORMAT_VERSION, Graph, validate_name};
 
@@ -23,15 +25,8 @@ impl Store {
 
     /// `$TG_HOME`, or `~/.claude/taskgraph` when it is unset or empty.
     pub fn from_env() -> Result<Self> {
-        if let Some(home) = std::env::var_os("TG_HOME").filter(|v| !v.is_empty()) {
-            return Ok(Store::new(home));
-        }
-        let Some(user_home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) else {
-            bail!("cannot find the graph directory: set TG_HOME or HOME");
-        };
-        Ok(Store::new(
-            PathBuf::from(user_home).join(".claude").join("taskgraph"),
-        ))
+        let dir = graph_dir(std::env::var_os("TG_HOME"), std::env::var_os("HOME"))?;
+        Ok(Store::new(dir))
     }
 
     pub fn dir(&self) -> &Path {
@@ -84,13 +79,14 @@ impl Store {
     }
 
     pub fn create(&self, graph: &Graph) -> Result<()> {
-        validate_name("graph name", &graph.name)?;
-        let _lock = self.lock(&graph.name, LockMode::Exclusive)?;
-        let path = self.graph_path(&graph.name);
+        let name = &graph.name;
+        validate_name("graph name", name)?;
+        let _lock = self.lock(name, LockMode::Exclusive)?;
+        let path = self.graph_path(name);
         if path.exists() {
-            bail!("graph {} already exists at {}", graph.name, path.display());
+            bail!("graph {name} already exists at {}", path.display());
         }
-        self.write(graph)
+        self.write(name, graph)
     }
 
     pub fn read(&self, name: &str) -> Result<Graph> {
@@ -108,7 +104,7 @@ impl Store {
         let _lock = self.lock(name, LockMode::Exclusive)?;
         let mut graph = self.load(name)?;
         let out = change(&mut graph)?;
-        self.write(&graph)?;
+        self.write(name, &graph)?;
         Ok(out)
     }
 
@@ -125,39 +121,98 @@ impl Store {
     fn load(&self, name: &str) -> Result<Graph> {
         let path = self.graph_path(name);
         let bytes = fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
-        let graph: Graph = serde_json::from_slice(&bytes)
-            .with_context(|| format!("{} is not a valid graph file", path.display()))?;
-        if graph.version != FORMAT_VERSION {
+        let not_a_graph = || format!("{} is not a valid graph file", path.display());
+        let Versioned { version } = serde_json::from_slice(&bytes).with_context(not_a_graph)?;
+        if version > FORMAT_VERSION {
             bail!(
-                "{} has format version {}, and this tg reads version {FORMAT_VERSION}",
+                "{} has format version {version}, written by a newer tg; this tg reads version {FORMAT_VERSION}: upgrade tg",
+                path.display()
+            );
+        }
+        if version != FORMAT_VERSION {
+            bail!(
+                "{} has format version {version}, and this tg reads version {FORMAT_VERSION}",
+                path.display()
+            );
+        }
+        let graph: Graph = serde_json::from_slice(&bytes).with_context(not_a_graph)?;
+        if graph.name != name {
+            bail!(
+                "{} holds graph {:?}, not {name:?}: was it copied or renamed? Set its \"name\" to {name:?}, or rename the file back",
                 path.display(),
-                graph.version
+                graph.name
             );
         }
         Ok(graph)
     }
 
     /// Writes to a temp file in the same directory, fsyncs it, then renames it over the graph,
-    /// so a reader never sees a half-written file.
-    fn write(&self, graph: &Graph) -> Result<()> {
-        let path = self.graph_path(&graph.name);
-        let tmp = self
-            .dir
-            .join(format!(".{}.json.{}.tmp", graph.name, std::process::id()));
+    /// so a reader never sees a half-written file. Callers hold the exclusive lock, which is
+    /// what makes one fixed temp name safe; it also replaces a temp file a crash left behind.
+    fn write(&self, name: &str, graph: &Graph) -> Result<()> {
+        let path = self.graph_path(name);
+        let tmp = path.with_file_name(format!(".{name}.json.tmp"));
         let bytes = to_bytes(graph)?;
         let result = (|| -> Result<()> {
             let mut file = File::create(&tmp)?;
             file.write_all(&bytes)?;
             file.sync_all()?;
             fs::rename(&tmp, &path)?;
-            File::open(&self.dir)?.sync_all()?;
             Ok(())
         })();
         if result.is_err() {
             let _ = fs::remove_file(&tmp);
         }
-        result.with_context(|| format!("cannot write {}", path.display()))
+        result.with_context(|| format!("cannot write {}", path.display()))?;
+        // The rename has landed, so the change is saved; a failed directory sync only weakens
+        // its durability across a power loss, which is not worth failing the command over.
+        if let Err(e) = File::open(&self.dir).and_then(|dir| dir.sync_all()) {
+            eprintln!(
+                "tg: warning: saved {}, but cannot sync {}: {e}",
+                path.display(),
+                self.dir.display()
+            );
+        }
+        Ok(())
     }
+}
+
+/// Read before the full graph, so a file from a newer tg is refused for its version rather
+/// than for the fields this tg does not know.
+#[derive(Deserialize)]
+struct Versioned {
+    version: u32,
+}
+
+/// The graph directory from the values of `TG_HOME` and `HOME`: `TG_HOME` with a leading `~/`
+/// expanded, or `$HOME/.claude/taskgraph` when `TG_HOME` is unset or empty.
+fn graph_dir(tg_home: Option<OsString>, home: Option<OsString>) -> Result<PathBuf> {
+    let home = home.filter(|v| !v.is_empty()).map(PathBuf::from);
+    let Some(tg_home) = tg_home.filter(|v| !v.is_empty()).map(PathBuf::from) else {
+        let Some(home) = home else {
+            bail!("cannot find the graph directory: set TG_HOME or HOME");
+        };
+        return Ok(home.join(".claude").join("taskgraph"));
+    };
+    let dir = match tg_home.strip_prefix("~") {
+        Ok(rest) => {
+            let Some(home) = home else {
+                bail!(
+                    "TG_HOME is {} but HOME is not set to expand ~",
+                    tg_home.display()
+                );
+            };
+            home.join(rest)
+        }
+        Err(_) => tg_home,
+    };
+    if !dir.is_absolute() {
+        bail!(
+            "TG_HOME must be an absolute path or start with ~/, not {}",
+            dir.display()
+        );
+    }
+    Ok(dir)
 }
 
 /// The exact bytes a graph is stored as: pretty JSON, struct field order, tasks sorted by ID.
@@ -167,4 +222,44 @@ pub fn to_bytes(graph: &Graph) -> Result<Vec<u8>> {
     let mut bytes = serde_json::to_vec_pretty(&graph)?;
     bytes.push(b'\n');
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir(tg_home: Option<&str>, home: Option<&str>) -> Result<PathBuf> {
+        graph_dir(tg_home.map(OsString::from), home.map(OsString::from))
+    }
+
+    #[test]
+    fn tg_home_defaults_under_home() {
+        assert_eq!(
+            dir(None, Some("/u")).unwrap(),
+            PathBuf::from("/u/.claude/taskgraph")
+        );
+        assert_eq!(
+            dir(Some(""), Some("/u")).unwrap(),
+            PathBuf::from("/u/.claude/taskgraph")
+        );
+    }
+
+    #[test]
+    fn tg_home_expands_a_leading_tilde_from_home() {
+        assert_eq!(
+            dir(Some("~/graphs"), Some("/u")).unwrap(),
+            PathBuf::from("/u/graphs")
+        );
+        let err = dir(Some("~/graphs"), None).unwrap_err().to_string();
+        assert!(err.contains("HOME is not set"), "{err}");
+    }
+
+    #[test]
+    fn tg_home_must_be_absolute() {
+        for relative in ["graphs", "./graphs", "~other/graphs"] {
+            let err = dir(Some(relative), Some("/u")).unwrap_err().to_string();
+            assert!(err.contains("TG_HOME must be an absolute path"), "{err}");
+        }
+        assert_eq!(dir(Some("/g"), None).unwrap(), PathBuf::from("/g"));
+    }
 }

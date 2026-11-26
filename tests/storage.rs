@@ -191,3 +191,87 @@ fn concurrent_adds_all_land() {
     }
     assert_eq!(env.file()["tasks"].as_array().unwrap().len(), 20);
 }
+
+#[test]
+fn a_copied_graph_file_is_refused_and_the_original_left_alone() {
+    let env = Env::new();
+    env.run(&["init", "a"]);
+    env.run(&["--graph", "a", "add", "A", "first"]);
+    let a = env.home.path().join("a.json");
+    let b = env.home.path().join("b.json");
+    std::fs::copy(&a, &b).unwrap();
+    let a_before = std::fs::read(&a).unwrap();
+    let b_before = std::fs::read(&b).unwrap();
+
+    for args in [
+        &["--graph", "b", "add", "B", "second"][..],
+        &["--graph", "b", "list"],
+    ] {
+        let err = env.fails(args);
+        assert!(err.contains("holds graph \"a\", not \"b\""), "{err}");
+    }
+    assert_eq!(std::fs::read(&a).unwrap(), a_before);
+    assert_eq!(std::fs::read(&b).unwrap(), b_before);
+}
+
+#[test]
+fn tg_home_expands_a_leading_tilde_from_home() {
+    let env = Env::empty();
+    env.tg()
+        .env("HOME", env.home.path())
+        .env("TG_HOME", "~/graphs")
+        .args(["init", "g"])
+        .assert()
+        .success();
+    assert!(env.home.path().join("graphs").join("g.json").exists());
+}
+
+#[test]
+fn a_relative_tg_home_is_refused() {
+    let env = Env::empty();
+    env.tg()
+        .current_dir(env.home.path())
+        .env("TG_HOME", "graphs")
+        .args(["init", "g"])
+        .assert()
+        .failure()
+        .stderr(contains("TG_HOME must be an absolute path"));
+    assert_eq!(std::fs::read_dir(env.home.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_file_from_a_newer_tg_is_refused_for_its_version() {
+    let env = Env::new();
+    let mut file = env.file();
+    file["version"] = serde_json::json!(2);
+    file["labels"] = serde_json::json!([]);
+    std::fs::write(env.graph_file(), file.to_string()).unwrap();
+    let err = env.fails(&["list"]);
+    assert!(
+        err.contains("format version 2, written by a newer tg"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_field_this_tg_does_not_know_is_refused_rather_than_dropped() {
+    let env = Env::new();
+    env.run(&["add", "A", "first"]);
+    let mut file = env.file();
+    file["tasks"][0]["colour"] = serde_json::json!("red");
+    std::fs::write(env.graph_file(), file.to_string()).unwrap();
+    let before = std::fs::read(env.graph_file()).unwrap();
+    let err = env.fails(&["set", "A", "--state", "done"]);
+    assert!(err.contains("unknown field `colour`"), "{err}");
+    assert_eq!(std::fs::read(env.graph_file()).unwrap(), before);
+}
+
+#[test]
+fn a_temp_file_left_by_a_crash_is_replaced() {
+    let env = Env::new();
+    let tmp = env.home.path().join(".g.json.tmp");
+    std::fs::write(&tmp, "half a graph").unwrap();
+    env.run(&["add", "A", "first"]);
+    assert!(!tmp.exists());
+    assert_eq!(Env::ids(&env.file()["tasks"]), ["A"]);
+}
