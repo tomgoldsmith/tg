@@ -1,0 +1,406 @@
+use std::path::PathBuf;
+use std::process::Stdio;
+
+use assert_cmd::Command;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+/// A throwaway TG_HOME and project repo with one book, `web`, selected through TG_BOOK.
+struct Env {
+    home: TempDir,
+    repo: TempDir,
+}
+
+impl Env {
+    fn new() -> Self {
+        let env = Env {
+            home: tempfile::tempdir().expect("temp dir"),
+            repo: tempfile::tempdir().expect("temp dir"),
+        };
+        let root = env.root();
+        env.run(&["copy", "init", "web", "--root", root.to_str().unwrap()]);
+        env
+    }
+
+    fn root(&self) -> PathBuf {
+        self.repo.path().to_path_buf()
+    }
+
+    fn tg(&self) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_tg"));
+        cmd.env("TG_HOME", self.home.path())
+            .env("TG_BOOK", "web")
+            .env_remove("TG_GRAPH");
+        cmd
+    }
+
+    fn run(&self, args: &[&str]) {
+        self.tg().args(args).assert().success();
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        let out = self.tg().arg("--json").args(args).assert().success();
+        serde_json::from_slice(&out.get_output().stdout).expect("stdout is JSON")
+    }
+
+    fn fails(&self, args: &[&str]) -> String {
+        let out = self.tg().args(args).assert().failure();
+        String::from_utf8(out.get_output().stderr.clone()).expect("utf-8 stderr")
+    }
+
+    fn book_file(&self) -> PathBuf {
+        self.home.path().join("web.copy.json")
+    }
+
+    fn file(&self) -> Value {
+        serde_json::from_slice(&std::fs::read(self.book_file()).expect("book file"))
+            .expect("book file is JSON")
+    }
+
+    fn add(&self, id: &str, text: &str, file: &str) {
+        self.run(&[
+            "copy",
+            "add",
+            id,
+            text,
+            "--file",
+            file,
+            "--kind",
+            "button",
+            "--audience",
+            "customer",
+        ]);
+    }
+}
+
+fn ids(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .expect("array")
+        .iter()
+        .map(|e| e["id"].as_str().expect("id").to_owned())
+        .collect()
+}
+
+#[test]
+fn init_stores_the_absolute_root_and_refuses_an_existing_book() {
+    let env = Env::new();
+    let file = env.file();
+    assert_eq!(file["version"], 1);
+    assert_eq!(file["name"], "web");
+    assert_eq!(file["entries"], json!([]));
+    assert_eq!(file["root"], env.root().to_str().unwrap());
+    assert!(
+        env.fails(&["copy", "init", "web"])
+            .contains("book web already exists")
+    );
+
+    env.tg()
+        .current_dir(env.repo.path())
+        .args(["copy", "init", "here"])
+        .assert()
+        .success();
+    let here: Value =
+        serde_json::from_slice(&std::fs::read(env.home.path().join("here.copy.json")).unwrap())
+            .unwrap();
+    let root = PathBuf::from(here["root"].as_str().unwrap());
+    assert!(root.is_absolute(), "{root:?}");
+    assert_eq!(
+        root.canonicalize().unwrap(),
+        env.repo.path().canonicalize().unwrap()
+    );
+}
+
+#[test]
+fn books_and_graphs_with_the_same_name_do_not_collide() {
+    let env = Env::new();
+    env.run(&["init", "web"]);
+    env.run(&["--graph", "web", "add", "A", "a task"]);
+    env.add("E1", "Save", "src/a.tsx");
+
+    assert_eq!(env.json(&["graphs"]), json!(["web"]));
+    assert_eq!(env.json(&["copy", "books"]), json!(["web"]));
+    env.run(&["init", "only-graph"]);
+    assert_eq!(env.json(&["copy", "books"]), json!(["web"]));
+    assert_eq!(env.json(&["graphs"]), json!(["only-graph", "web"]));
+
+    let graph: Value =
+        serde_json::from_slice(&std::fs::read(env.home.path().join("web.json")).unwrap()).unwrap();
+    assert_eq!(ids(&graph["tasks"]), ["A"]);
+    assert_eq!(ids(&env.file()["entries"]), ["E1"]);
+    for lock in ["web.lock", "web.copy.lock"] {
+        assert!(env.home.path().join(lock).exists(), "{lock}");
+    }
+}
+
+#[test]
+fn a_command_without_a_book_names_both_ways_to_pick_one() {
+    let env = Env::new();
+    let out = env
+        .tg()
+        .env_remove("TG_BOOK")
+        .args(["copy", "list"])
+        .assert()
+        .failure();
+    let err = String::from_utf8_lossy(&out.get_output().stderr).into_owned();
+    assert!(err.contains("--book <name> or set TG_BOOK"), "{err}");
+    let missing = env.fails(&["copy", "--book", "nope", "list"]);
+    assert!(missing.contains("run `tg copy init nope`"), "{missing}");
+    assert!(
+        env.fails(&["copy", "--book", "../x", "list"])
+            .contains("invalid book name")
+    );
+}
+
+#[test]
+fn add_captures_a_draft_and_list_filters_it() {
+    let env = Env::new();
+    let entry = env.json(&[
+        "copy",
+        "add",
+        "E1",
+        "Save",
+        "--file",
+        "./src/x/../a.tsx",
+        "--kind",
+        "button",
+        "--audience",
+        "customer",
+        "--task",
+        "CP-1",
+        "--note",
+        "top bar",
+    ]);
+    assert_eq!(entry["status"], "draft");
+    assert_eq!(entry["file"], "src/a.tsx");
+    assert_eq!(entry["task"], "CP-1");
+    assert_eq!(entry["notes"][0]["text"], "top bar");
+    assert_eq!(entry["proposals"], json!([]));
+    env.run(&[
+        "copy",
+        "add",
+        "E2",
+        "Name",
+        "--file",
+        "src/b.tsx",
+        "--kind",
+        "label",
+        "--audience",
+        "staff",
+    ]);
+    assert!(
+        env.fails(&[
+            "copy",
+            "add",
+            "E1",
+            "x",
+            "--file",
+            "a",
+            "--kind",
+            "body",
+            "--audience",
+            "staff"
+        ])
+        .contains("entry E1 already exists")
+    );
+    assert!(
+        env.fails(&[
+            "copy",
+            "add",
+            "x.y",
+            "x",
+            "--file",
+            "a",
+            "--kind",
+            "body",
+            "--audience",
+            "staff"
+        ])
+        .contains("invalid entry ID")
+    );
+
+    assert_eq!(ids(&env.json(&["copy", "list"])), ["E1", "E2"]);
+    assert_eq!(
+        ids(&env.json(&["copy", "list", "--audience", "staff"])),
+        ["E2"]
+    );
+    assert_eq!(
+        ids(&env.json(&["copy", "list", "--kind", "button"])),
+        ["E1"]
+    );
+    assert_eq!(ids(&env.json(&["copy", "list", "--task", "CP-1"])), ["E1"]);
+    assert_eq!(
+        ids(&env.json(&["copy", "list", "--file", "./src/b.tsx"])),
+        ["E2"]
+    );
+    assert_eq!(
+        ids(&env.json(&["copy", "list", "--status", "draft"])),
+        ["E1", "E2"]
+    );
+    assert_eq!(
+        ids(&env.json(&["copy", "list", "--status", "approved"])),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_file_outside_the_root_is_refused() {
+    let env = Env::new();
+    let outside = env.home.path().join("a.tsx");
+    for (file, says) in [
+        ("../a.tsx", "outside the book's root"),
+        ("src/../../a.tsx", "outside the book's root"),
+        (outside.to_str().unwrap(), "is absolute"),
+    ] {
+        let err = env.fails(&[
+            "copy",
+            "add",
+            "E1",
+            "Save",
+            "--file",
+            file,
+            "--kind",
+            "button",
+            "--audience",
+            "customer",
+        ]);
+        assert!(err.contains(says), "{file}: {err}");
+    }
+    assert_eq!(env.file()["entries"], json!([]));
+
+    env.add("E1", "Save", "src/a.tsx");
+    let err = env.fails(&["copy", "set", "E1", "--file", "../a.tsx"]);
+    assert!(err.contains("outside the book's root"), "{err}");
+    assert_eq!(env.file()["entries"][0]["file"], "src/a.tsx");
+}
+
+#[test]
+fn set_changes_only_the_given_fields() {
+    let env = Env::new();
+    env.run(&[
+        "copy",
+        "add",
+        "E1",
+        "Save",
+        "--file",
+        "src/a.tsx",
+        "--kind",
+        "button",
+        "--audience",
+        "customer",
+        "--task",
+        "CP-1",
+    ]);
+    let entry = env.json(&[
+        "copy",
+        "set",
+        "E1",
+        "--text",
+        "Save now",
+        "--file",
+        "src/b.tsx",
+        "--kind",
+        "label",
+        "--clear",
+        "task",
+    ]);
+    assert_eq!(entry["text"], "Save now");
+    assert_eq!(entry["file"], "src/b.tsx");
+    assert_eq!(entry["kind"], "label");
+    assert_eq!(entry["audience"], "customer");
+    assert_eq!(entry["task"], json!(null));
+    assert!(
+        env.fails(&["copy", "set", "E1"])
+            .contains("nothing to change")
+    );
+    assert!(
+        env.fails(&["copy", "set", "E1", "--task", "T", "--clear", "task"])
+            .contains("pick one")
+    );
+}
+
+#[test]
+fn show_prints_every_field() {
+    let env = Env::new();
+    env.add("E1", "Save", "src/a.tsx");
+    let shown = env.json(&["copy", "show", "E1"]);
+    for key in [
+        "applied_at",
+        "applied_sha",
+        "approved",
+        "approved_by",
+        "audience",
+        "created_at",
+        "file",
+        "id",
+        "kept_by",
+        "kind",
+        "notes",
+        "proposals",
+        "status",
+        "task",
+        "text",
+        "updated_at",
+    ] {
+        assert!(shown.get(key).is_some(), "{key}");
+    }
+    assert!(
+        env.fails(&["copy", "show", "E9"])
+            .contains("no entry E9 in book web")
+    );
+}
+
+#[test]
+fn a_book_refuses_a_copied_file_a_newer_version_and_an_unknown_field() {
+    let env = Env::new();
+    env.add("E1", "Save", "src/a.tsx");
+    std::fs::copy(env.book_file(), env.home.path().join("other.copy.json")).unwrap();
+    let err = env.fails(&["copy", "--book", "other", "list"]);
+    assert!(err.contains("holds book \"web\", not \"other\""), "{err}");
+
+    let mut file = env.file();
+    file["entries"][0]["colour"] = json!("red");
+    std::fs::write(env.book_file(), file.to_string()).unwrap();
+    let err = env.fails(&["copy", "list"]);
+    assert!(err.contains("unknown field `colour`"), "{err}");
+
+    let mut file = env.file();
+    file["version"] = json!(2);
+    std::fs::write(env.book_file(), file.to_string()).unwrap();
+    let err = env.fails(&["copy", "list"]);
+    assert!(
+        err.contains("format version 2, written by a newer tg"),
+        "{err}"
+    );
+}
+
+#[test]
+fn concurrent_adds_to_one_book_all_land() {
+    let env = Env::new();
+    let children: Vec<_> = (0..20)
+        .map(|i| {
+            std::process::Command::new(env!("CARGO_BIN_EXE_tg"))
+                .env("TG_HOME", env.home.path())
+                .env("TG_BOOK", "web")
+                .args([
+                    "copy",
+                    "add",
+                    &format!("E{i:02}"),
+                    &format!("text {i}"),
+                    "--file",
+                    "src/a.tsx",
+                    "--kind",
+                    "body",
+                    "--audience",
+                    "staff",
+                ])
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for mut child in children {
+        assert!(child.wait().unwrap().success());
+    }
+    assert_eq!(env.file()["entries"].as_array().unwrap().len(), 20);
+}

@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
+use crate::store::Document;
+
 pub const FORMAT_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,15 +175,6 @@ impl Graph {
         out
     }
 
-    /// Puts tasks and their deps in ID order so the file diffs cleanly.
-    pub fn normalise(&mut self) {
-        self.tasks.sort_by(|a, b| a.id.cmp(&b.id));
-        for task in &mut self.tasks {
-            task.deps.sort();
-            task.deps.dedup();
-        }
-    }
-
     pub fn next_decision_id(&self) -> String {
         let last = self
             .decisions
@@ -198,6 +191,25 @@ impl Graph {
             .iter_mut()
             .find(|d| d.id == id)
             .ok_or_else(|| anyhow!("no decision {id} in graph {name}"))
+    }
+}
+
+impl Document for Graph {
+    const KIND: &'static str = "graph";
+    const SUFFIX: &'static str = "";
+    const INIT: &'static str = "tg init";
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Puts tasks and their deps in ID order.
+    fn normalise(&mut self) {
+        self.tasks.sort_by(|a, b| a.id.cmp(&b.id));
+        for task in &mut self.tasks {
+            task.deps.sort();
+            task.deps.dedup();
+        }
     }
 }
 

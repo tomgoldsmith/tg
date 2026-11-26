@@ -1,5 +1,6 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+use crate::copy::model::{Audience, Kind, Status};
 use crate::model::State;
 
 /// A durable task graph for coordinating work across agents and repos.
@@ -123,6 +124,95 @@ pub enum Command {
 
     /// Browse the graph in a read-only terminal viewer that reloads as the file changes
     View,
+
+    /// Stage changes to user-facing wording in a per-project copybook
+    Copy {
+        /// Copybook to work on; stored at $TG_HOME/<book>.copy.json
+        #[arg(long, global = true, env = "TG_BOOK")]
+        book: Option<String>,
+
+        #[command(subcommand)]
+        action: CopyCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CopyCommand {
+    /// Create a copybook for the repo at --root
+    Init {
+        name: String,
+        /// The project repo every entry's file is relative to; defaults to the current directory
+        #[arg(long, value_name = "PATH")]
+        root: Option<String>,
+    },
+
+    /// List the copybooks in $TG_HOME
+    Books,
+
+    /// Capture a string as it is in the code now
+    Add {
+        id: String,
+        text: String,
+        /// The file that holds it, relative to the book's root
+        #[arg(long)]
+        file: String,
+        #[arg(long, value_enum)]
+        kind: Kind,
+        #[arg(long, value_enum)]
+        audience: Audience,
+        /// The task the string belongs to
+        #[arg(long)]
+        task: Option<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+
+    /// Change an entry's fields when the code changed underneath it
+    Set {
+        id: String,
+        #[command(flatten)]
+        changes: EntryChanges,
+    },
+
+    /// List entries
+    List {
+        /// Only entries with this status; repeat for several
+        #[arg(long = "status", value_name = "STATUS")]
+        statuses: Vec<Status>,
+        #[arg(long)]
+        audience: Option<Audience>,
+        #[arg(long)]
+        kind: Option<Kind>,
+        #[arg(long)]
+        task: Option<String>,
+        #[arg(long)]
+        file: Option<String>,
+    },
+
+    /// Everything about one entry, including every proposal
+    Show { id: String },
+}
+
+#[derive(Debug, Args)]
+pub struct EntryChanges {
+    #[arg(long)]
+    pub text: Option<String>,
+    #[arg(long)]
+    pub file: Option<String>,
+    #[arg(long)]
+    pub kind: Option<Kind>,
+    #[arg(long)]
+    pub audience: Option<Audience>,
+    #[arg(long)]
+    pub task: Option<String>,
+    /// Unset an optional field
+    #[arg(long, value_name = "FIELD")]
+    pub clear: Vec<EntryField>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum EntryField {
+    Task,
 }
 
 #[derive(Debug, Args)]

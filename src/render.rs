@@ -14,11 +14,11 @@ pub fn short_head(head: &str) -> &str {
 }
 
 /// `text` with each line break replaced by a space, so one value keeps to one line of a table.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     text.replace("\r\n", " ").replace(['\r', '\n'], " ")
 }
 
-fn truncate(text: &str, width: usize) -> String {
+pub(crate) fn truncate(text: &str, width: usize) -> String {
     let text = one_line(text);
     if text.chars().count() <= width {
         return text;

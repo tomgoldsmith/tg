@@ -1,4 +1,5 @@
 pub mod cli;
+pub mod copy;
 pub mod model;
 pub mod ops;
 mod render;
@@ -19,7 +20,7 @@ pub struct Output {
 }
 
 impl Output {
-    fn new(json: Value, human: impl Into<String>) -> Self {
+    pub(crate) fn new(json: Value, human: impl Into<String>) -> Self {
         Output {
             json,
             human: human.into(),
@@ -27,7 +28,7 @@ impl Output {
     }
 }
 
-fn to_json<T: serde::Serialize>(value: &T) -> Value {
+pub(crate) fn to_json<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).expect("model types always serialize")
 }
 
@@ -145,6 +146,7 @@ pub fn run(cli: Cli) -> Result<Output> {
             bail!("the argument '--json' cannot be used with 'tg view': the viewer is interactive")
         }
         Command::View => tui::run(&store, cli.graph).map(|()| Output::new(Value::Null, "")),
+        Command::Copy { book, action } => copy::run(book, action),
         command => {
             let name = selected_graph(cli.graph)?;
             run_on_graph(&store, &name, command)
@@ -154,7 +156,7 @@ pub fn run(cli: Cli) -> Result<Output> {
 
 fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
     match command {
-        Command::Init { .. } | Command::Graphs | Command::View => {
+        Command::Init { .. } | Command::Graphs | Command::View | Command::Copy { .. } => {
             unreachable!("handled without a graph")
         }
         Command::Add {
