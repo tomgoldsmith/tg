@@ -8,6 +8,16 @@ use anyhow::{Context, Result, bail};
 /// the same repo as `book_root`, the same place in that worktree, so an engineer applying copy
 /// in their own worktree checks their own files. Otherwise `book_root`.
 pub fn files_root(book_root: &str, given: Option<String>) -> Result<PathBuf> {
+    let cwd = std::env::current_dir().ok();
+    files_root_from(book_root, given, cwd.as_deref())
+}
+
+/// [`files_root`] as seen from `cwd`, the directory a worktree is looked for in.
+pub fn files_root_from(
+    book_root: &str,
+    given: Option<String>,
+    cwd: Option<&Path>,
+) -> Result<PathBuf> {
     if let Some(given) = given.filter(|g| !g.is_empty()) {
         let absolute = std::path::absolute(&given)
             .with_context(|| format!("cannot make the root path {given} absolute"))?;
@@ -17,9 +27,7 @@ pub fn files_root(book_root: &str, given: Option<String>) -> Result<PathBuf> {
         return Ok(absolute);
     }
     let book_root = PathBuf::from(book_root);
-    let in_worktree = std::env::current_dir()
-        .ok()
-        .and_then(|cwd| same_place_in_worktree(&book_root, &cwd));
+    let in_worktree = cwd.and_then(|cwd| same_place_in_worktree(&book_root, cwd));
     Ok(match in_worktree {
         Some(root) if !same_dir(&root, &book_root) => root,
         _ => book_root,

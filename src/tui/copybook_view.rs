@@ -4,11 +4,11 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph, Wrap};
 
-use crate::copy::check::{Check, Outcome};
+use crate::copy::check::Outcome;
 use crate::copy::model::{Entry, Status};
 use crate::copy::render::check_summary;
 use crate::tui::chart_view::cut;
-use crate::tui::copybook::{Copybook, STATUS_ORDER, compared_proposal};
+use crate::tui::copybook::{CheckRun, Copybook, STATUS_ORDER, compared_proposal};
 use crate::tui::ui::{field, first_line, note_lines, split_body_at, text_or_dash};
 
 /// The list's share of the width when the panes sit side by side: the list has five columns.
@@ -131,19 +131,26 @@ fn draw_detail(frame: &mut Frame, area: Rect, copybook: &Copybook) {
     );
 }
 
-fn check_span(check: Option<&Check>) -> Span<'static> {
-    let Some(check) = check else {
-        return Span::from("not run; c looks for the text in the file").dim();
+fn check_spans(run: Option<&CheckRun>) -> Vec<Span<'static>> {
+    let (check, root) = match run {
+        None => return vec![Span::from("not run; c looks for the text in the file").dim()],
+        Some(CheckRun::NoRoot(error)) => {
+            return vec![Span::from(format!("not run: {error}")).fg(Color::Red)];
+        }
+        Some(CheckRun::Done { check, root }) => (check, root),
     };
     let colour = match check.result {
         Outcome::Found => Color::Green,
         Outcome::Multiple => Color::Yellow,
         Outcome::Missing => Color::Red,
     };
-    Span::from(check_summary(check)).fg(colour)
+    vec![
+        Span::from(check_summary(check)).fg(colour),
+        Span::from(format!(" in {}", root.display())),
+    ]
 }
 
-fn detail_lines<'a>(entry: &'a Entry, check: Option<&Check>) -> Vec<Line<'a>> {
+fn detail_lines<'a>(entry: &'a Entry, check: Option<&CheckRun>) -> Vec<Line<'a>> {
     let mut lines = vec![
         Line::from(vec![
             entry.id.as_str().bold(),
@@ -165,7 +172,7 @@ fn detail_lines<'a>(entry: &'a Entry, check: Option<&Check>) -> Vec<Line<'a>> {
     if let Some(sha) = &entry.applied_sha {
         lines.push(field("applied in", text_or_dash(Some(sha))));
     }
-    lines.push(field("check", vec![check_span(check)]));
+    lines.push(field("check", check_spans(check)));
     lines.push(Line::default());
 
     let compared = compared_proposal(entry);

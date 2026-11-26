@@ -7,7 +7,7 @@ use crate::copy::BookStore;
 use crate::copy::model::{Audience, Book, Entry, Kind, NewEntry, Proposal, Status};
 use crate::model::{Graph, Note};
 use crate::tui::app::{App, Tab};
-use crate::tui::copybook::STATUS_ORDER;
+use crate::tui::copybook::{CheckRun, STATUS_ORDER};
 use crate::tui::source::Source;
 use crate::tui::tests::{HEIGHT, press, screen, terminal};
 use crate::tui::ui;
@@ -384,6 +384,99 @@ fn c_on_an_entry_missing_from_its_file_says_so() {
     select(&mut app, "staff-note");
     press(&mut app, &[KeyCode::Char('c')]);
     assert!(check_line(&app).contains("missing"), "{}", check_line(&app));
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+fn checked_root(app: &App, id: &str) -> std::path::PathBuf {
+    match app.copybook().unwrap().check_of(id) {
+        Some(CheckRun::Done { root, .. }) => root.clone(),
+        other => panic!("no check ran: {other:?}"),
+    }
+}
+
+#[test]
+fn c_reads_the_worktree_it_runs_from_and_names_the_root() {
+    let main = project(&["<Button>", "  Upload", "</Button>"]);
+    git(main.path(), &["init", "-q"]);
+    git(main.path(), &["add", "-A"]);
+    git(main.path(), &["commit", "-q", "-m", "start"]);
+    let holder = tempfile::tempdir().unwrap();
+    let wt = holder.path().join("wt");
+    git(
+        main.path(),
+        &["worktree", "add", "-q", "-b", "copy", wt.to_str().unwrap()],
+    );
+    std::fs::write(
+        wt.join("src/upload.tsx"),
+        "<Button>\n  Upload\n  {`This email would carry ${size} of attachments`}\n",
+    )
+    .unwrap();
+    let mut app = App::book_only(book(root_of(&main)), "t".into());
+    select(&mut app, "err-size");
+
+    app.copybook_mut()
+        .unwrap()
+        .check_from(None, Some(wt.join("src")));
+    press(&mut app, &[KeyCode::Char('c')]);
+    assert!(
+        check_line(&app).contains("found (line 3) in"),
+        "{}",
+        check_line(&app)
+    );
+    assert_eq!(checked_root(&app, "err-size"), wt.canonicalize().unwrap());
+
+    app.copybook_mut()
+        .unwrap()
+        .check_from(None, Some(holder.path().to_path_buf()));
+    press(&mut app, &[KeyCode::Char('c')]);
+    assert!(
+        check_line(&app).contains("missing"),
+        "outside the repo it reads the book's root: {}",
+        check_line(&app)
+    );
+    assert_eq!(checked_root(&app, "err-size"), main.path());
+}
+
+#[test]
+fn c_with_a_given_root_that_is_not_a_directory_says_so() {
+    let root = project(&["Upload"]);
+    let mut app = App::book_only(book(root_of(&root)), "t".into());
+    select(&mut app, "cta-upload");
+    let gone = root.path().join("gone");
+    app.copybook_mut()
+        .unwrap()
+        .check_from(Some(gone.to_str().unwrap().into()), None);
+    press(&mut app, &[KeyCode::Char('c')]);
+    assert!(
+        matches!(
+            app.copybook().unwrap().check_of("cta-upload"),
+            Some(CheckRun::NoRoot(e)) if e == &format!("the root {} is not a directory", gone.display())
+        ),
+        "{:?}",
+        app.copybook().unwrap().check_of("cta-upload")
+    );
+    assert!(
+        check_line(&app).contains("not run: the root"),
+        "{}",
+        check_line(&app)
+    );
 }
 
 #[test]

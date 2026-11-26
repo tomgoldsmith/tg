@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::PathBuf;
 
 use ratatui::crossterm::event::KeyCode;
 
 use crate::copy::check::{self, Check};
 use crate::copy::model::{Audience, Book, Entry, Proposal, Status};
+use crate::copy::root;
 
 /// The order `f` steps through after "all": the order an entry moves through them.
 pub const STATUS_ORDER: [Status; 5] = [
@@ -17,10 +18,41 @@ pub const STATUS_ORDER: [Status; 5] = [
 
 const AUDIENCES: [Audience; 2] = [Audience::Customer, Audience::Staff];
 
-/// A check result with the entry as it was when checked.
+/// What `c` found, with the root it read the file from, or why no root could be used.
+#[derive(Debug)]
+pub enum CheckRun {
+    Done { root: PathBuf, check: Check },
+    NoRoot(String),
+}
+
+/// A check run with the entry as it was when checked.
 struct Checked {
     entry: Entry,
-    check: Check,
+    run: CheckRun,
+}
+
+/// Where `c` resolves the files root from, as the CLI does: `TG_COPY_ROOT`, else the worktree
+/// holding `cwd` when it belongs to the book's repo, else the book's root.
+struct RootSource {
+    given: Option<String>,
+    cwd: Option<PathBuf>,
+}
+
+impl RootSource {
+    /// The process's `TG_COPY_ROOT` and working directory. Unit tests get neither, so a
+    /// `TG_COPY_ROOT` in the shell that runs them cannot change what they check.
+    fn of_process() -> Self {
+        if cfg!(test) {
+            return RootSource {
+                given: None,
+                cwd: None,
+            };
+        }
+        RootSource {
+            given: std::env::var("TG_COPY_ROOT").ok(),
+            cwd: std::env::current_dir().ok(),
+        }
+    }
 }
 
 /// The Copy tab: a copybook, its filters and the checks run on it.
@@ -35,6 +67,7 @@ pub struct Copybook {
     pub pending_only: bool,
     pub text_filter: String,
     checks: BTreeMap<String, Checked>,
+    root_source: RootSource,
     pub error: Option<String>,
 }
 
@@ -64,6 +97,7 @@ impl Copybook {
             pending_only: false,
             text_filter: String::new(),
             checks: BTreeMap::new(),
+            root_source: RootSource::of_process(),
             error: None,
         };
         copybook.sync_selection();
@@ -165,9 +199,14 @@ impl Copybook {
         }
     }
 
+    #[cfg(test)]
+    pub fn check_from(&mut self, given: Option<String>, cwd: Option<PathBuf>) {
+        self.root_source = RootSource { given, cwd };
+    }
+
     /// The last check of the entry `id`, while the entry is as it was then.
-    pub fn check_of(&self, id: &str) -> Option<&Check> {
-        self.checks.get(id).map(|checked| &checked.check)
+    pub fn check_of(&self, id: &str) -> Option<&CheckRun> {
+        self.checks.get(id).map(|checked| &checked.run)
     }
 
     /// Looks for the selected entry's text in its file. It reads project files, so it runs only
@@ -176,9 +215,19 @@ impl Copybook {
         let Some(entry) = self.selected_entry().cloned() else {
             return;
         };
-        let check = check::check(Path::new(&self.book.root), &entry.file, &entry.text);
-        self.checks
-            .insert(entry.id.clone(), Checked { entry, check });
+        let source = &self.root_source;
+        let run = match root::files_root_from(
+            &self.book.root,
+            source.given.clone(),
+            source.cwd.as_deref(),
+        ) {
+            Ok(root) => CheckRun::Done {
+                check: check::check(&root, &entry.file, &entry.text),
+                root,
+            },
+            Err(error) => CheckRun::NoRoot(format!("{error:#}")),
+        };
+        self.checks.insert(entry.id.clone(), Checked { entry, run });
     }
 
     pub fn clear_filters(&mut self) {

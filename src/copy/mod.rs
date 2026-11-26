@@ -2,7 +2,7 @@ pub(crate) mod check;
 pub mod model;
 mod placeholder;
 pub(crate) mod render;
-mod root;
+pub(crate) mod root;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
