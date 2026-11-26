@@ -1,4 +1,6 @@
 mod app;
+mod chart;
+mod chart_view;
 mod order;
 mod source;
 #[cfg(test)]

@@ -1,16 +1,40 @@
+use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::model::{Decision, Graph, State, Task};
 use crate::ops;
+use crate::tui::chart::{self, Chart};
 use crate::tui::order;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Tasks,
+    Chart,
     Decisions,
 }
+
+impl Tab {
+    fn next(self) -> Tab {
+        match self {
+            Tab::Tasks => Tab::Chart,
+            Tab::Chart => Tab::Decisions,
+            Tab::Decisions => Tab::Tasks,
+        }
+    }
+
+    fn previous(self) -> Tab {
+        match self {
+            Tab::Tasks => Tab::Decisions,
+            Tab::Chart => Tab::Tasks,
+            Tab::Decisions => Tab::Chart,
+        }
+    }
+}
+
+/// The chart's width before the first draw tells it the real one.
+const DEFAULT_CHART_WIDTH: u16 = 118;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sort {
@@ -57,6 +81,11 @@ pub struct App {
     pub show_help: bool,
     pub loaded: String,
     pub error: Option<String>,
+    chart_selected: Option<String>,
+    pub hide_finished: bool,
+    /// Set while drawing, so key handling can lay the chart out at the width on screen.
+    pub chart_width: Cell<u16>,
+    pub chart_scroll: Cell<u16>,
 }
 
 impl App {
@@ -77,6 +106,10 @@ impl App {
             show_help: false,
             loaded: format!("loaded {clock}"),
             error: None,
+            chart_selected: None,
+            hide_finished: false,
+            chart_width: Cell::new(DEFAULT_CHART_WIDTH),
+            chart_scroll: Cell::new(0),
         };
         app.set_graph(graph);
         app
@@ -133,6 +166,95 @@ impl App {
             tasks.sort_by_key(|t| state_rank(t.state));
         }
         tasks
+    }
+
+    pub fn chart(&self) -> Chart {
+        chart::lay_out(&self.graph, self.hide_finished, self.chart_width.get())
+    }
+
+    /// The chart's selected box: the selected task while it is on the chart, else the first box.
+    pub fn chart_selected_slot(&self, chart: &Chart) -> Option<usize> {
+        if chart.slots.is_empty() {
+            return None;
+        }
+        Some(
+            self.chart_selected
+                .as_deref()
+                .and_then(|id| chart.slot(id))
+                .unwrap_or(0),
+        )
+    }
+
+    pub fn chart_selected_id(&self) -> Option<String> {
+        let chart = self.chart();
+        let slot = self.chart_selected_slot(&chart)?;
+        Some(chart.slots[slot].id.clone())
+    }
+
+    #[cfg(test)]
+    pub fn chart_select(&mut self, id: &str) {
+        self.chart_selected = Some(id.to_owned());
+    }
+
+    fn chart_move_along(&mut self, delta: isize) {
+        let chart = self.chart();
+        let Some(at) = self.chart_selected_slot(&chart) else {
+            return;
+        };
+        let row = &chart.layers[chart.slots[at].layer];
+        let index = row
+            .iter()
+            .position(|s| *s == at)
+            .expect("a slot is in its layer");
+        let next = index.saturating_add_signed(delta).min(row.len() - 1);
+        self.chart_selected = Some(chart.slots[row[next]].id.clone());
+    }
+
+    fn chart_move_line(&mut self, delta: isize) {
+        let chart = self.chart();
+        let Some(at) = self.chart_selected_slot(&chart) else {
+            return;
+        };
+        let line = chart.slots[at].line;
+        let Some(target) = line
+            .checked_add_signed(delta)
+            .filter(|l| *l < chart.lines.len())
+        else {
+            return;
+        };
+        let centre = chart.slots[at].centre();
+        let nearest = chart.lines[target]
+            .iter()
+            .min_by_key(|s| chart.slots[**s].centre().abs_diff(centre))
+            .expect("a line has boxes");
+        self.chart_selected = Some(chart.slots[*nearest].id.clone());
+    }
+
+    fn chart_move_to_end(&mut self, last: bool) {
+        let chart = self.chart();
+        let slot = if last {
+            chart.slots.last()
+        } else {
+            chart.slots.first()
+        };
+        if let Some(slot) = slot {
+            self.chart_selected = Some(slot.id.clone());
+        }
+    }
+
+    /// Shows the chart's selected task in the Tasks tab, clearing the Tasks filters if they
+    /// hide it.
+    fn open_in_tasks(&mut self) {
+        let Some(id) = self.chart_selected_id() else {
+            return;
+        };
+        self.tab = Tab::Tasks;
+        if !self.visible().iter().any(|t| t.id == id) {
+            self.state_filter = None;
+            self.ready_only = false;
+            self.text_filter.clear();
+        }
+        self.select(&id);
     }
 
     pub fn decisions(&self) -> &[Decision] {
@@ -198,7 +320,6 @@ impl App {
         self.select_row(current.saturating_add_signed(delta).min(last));
     }
 
-    #[cfg(test)]
     pub fn select(&mut self, id: &str) {
         if let Some(row) = self.visible().iter().position(|t| t.id == id) {
             self.select_row(row);
@@ -218,31 +339,76 @@ impl App {
             self.show_help = false;
             return key.code == KeyCode::Char('q');
         }
-        let tasks = self.tab == Tab::Tasks;
-        match key.code {
-            KeyCode::Char('q') => return true,
+        match self.tab {
+            Tab::Tasks => self.on_tasks_key(key.code),
+            Tab::Chart => self.on_chart_key(key.code),
+            Tab::Decisions => self.on_decisions_key(key.code),
+        }
+    }
+
+    /// Keys every tab shares; returns `Some(quit)` when the key was one of them.
+    fn on_common_key(&mut self, code: KeyCode) -> Option<bool> {
+        match code {
+            KeyCode::Char('q') => return Some(true),
             KeyCode::Char('?') => self.show_help = true,
-            KeyCode::Tab | KeyCode::BackTab => {
-                self.tab = if tasks { Tab::Decisions } else { Tab::Tasks };
-            }
-            KeyCode::Char('j') | KeyCode::Down if tasks => self.move_by(1),
-            KeyCode::Char('k') | KeyCode::Up if tasks => self.move_by(-1),
-            KeyCode::Home if tasks => self.select_row(0),
-            KeyCode::End if tasks => self.move_by(isize::MAX),
-            KeyCode::Char('j') | KeyCode::Down => self.move_decision_by(1),
-            KeyCode::Char('k') | KeyCode::Up => self.move_decision_by(-1),
-            KeyCode::Home => self.decision_row = 0,
-            KeyCode::End => self.move_decision_by(isize::MAX),
-            KeyCode::Char('f') if tasks => self.cycle_state_filter(),
-            KeyCode::Char('r') if tasks => self.ready_only = !self.ready_only,
-            KeyCode::Char('s') if tasks => {
+            KeyCode::Tab => self.tab = self.tab.next(),
+            KeyCode::BackTab => self.tab = self.tab.previous(),
+            _ => return None,
+        }
+        Some(false)
+    }
+
+    fn on_tasks_key(&mut self, code: KeyCode) -> bool {
+        if let Some(quit) = self.on_common_key(code) {
+            return quit;
+        }
+        match code {
+            KeyCode::Char('j') | KeyCode::Down => self.move_by(1),
+            KeyCode::Char('k') | KeyCode::Up => self.move_by(-1),
+            KeyCode::Home => self.select_row(0),
+            KeyCode::End => self.move_by(isize::MAX),
+            KeyCode::Char('f') => self.cycle_state_filter(),
+            KeyCode::Char('r') => self.ready_only = !self.ready_only,
+            KeyCode::Char('s') => {
                 self.sort = match self.sort {
                     Sort::Dependencies => Sort::State,
                     Sort::State => Sort::Dependencies,
                 };
             }
-            KeyCode::Char('/') if tasks => self.typing_filter = true,
-            KeyCode::Esc if tasks => self.text_filter.clear(),
+            KeyCode::Char('/') => self.typing_filter = true,
+            KeyCode::Esc => self.text_filter.clear(),
+            _ => {}
+        }
+        false
+    }
+
+    fn on_chart_key(&mut self, code: KeyCode) -> bool {
+        if let Some(quit) = self.on_common_key(code) {
+            return quit;
+        }
+        match code {
+            KeyCode::Char('h') | KeyCode::Left => self.chart_move_along(-1),
+            KeyCode::Char('l') | KeyCode::Right => self.chart_move_along(1),
+            KeyCode::Char('j') | KeyCode::Down => self.chart_move_line(1),
+            KeyCode::Char('k') | KeyCode::Up => self.chart_move_line(-1),
+            KeyCode::Home => self.chart_move_to_end(false),
+            KeyCode::End => self.chart_move_to_end(true),
+            KeyCode::Enter => self.open_in_tasks(),
+            KeyCode::Char('d') => self.hide_finished = !self.hide_finished,
+            _ => {}
+        }
+        false
+    }
+
+    fn on_decisions_key(&mut self, code: KeyCode) -> bool {
+        if let Some(quit) = self.on_common_key(code) {
+            return quit;
+        }
+        match code {
+            KeyCode::Char('j') | KeyCode::Down => self.move_decision_by(1),
+            KeyCode::Char('k') | KeyCode::Up => self.move_decision_by(-1),
+            KeyCode::Home => self.decision_row = 0,
+            KeyCode::End => self.move_decision_by(isize::MAX),
             _ => {}
         }
         false

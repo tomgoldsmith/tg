@@ -123,13 +123,18 @@ tg view --graph billing
 
 The Tasks tab lists tasks with every dep before the tasks that wait for it; `●` marks the tasks `tg ready` would list. The detail pane shows every field, deps and dependents with their states, and notes newest first. The Decisions tab lists decisions with live defaults highlighted, and who ruled and when. Below 100 columns the list sits above the detail.
 
+The Chart tab stacks tasks top to bottom in dependency layers: a task sits one row below the deepest task it depends on, and lines run from each dep down to the tasks waiting for it. A row wider than the screen wraps onto extra lines. A dep that is not in the line of boxes directly above is named in the box as `↑ A, B` instead of drawn. The selected task's whole upstream and downstream chain stays bright and the rest is dimmed.
+
 | Key | Does |
 |---|---|
-| `j` / `k`, `↓` / `↑`, `Home` / `End` | Move |
-| `Tab` | Switch between tasks and decisions |
+| `j` / `k`, `↓` / `↑`, `Home` / `End` | Move; in the chart, to the nearest box a row down or up |
+| `h` / `l`, `←` / `→` | Chart: move along a row |
+| `Tab` | Next tab: Tasks, Chart, Decisions |
 | `f` | Step the state filter: all, then each state |
 | `r` | Show only ready tasks |
 | `/` | Filter on ID and title; `Enter` keeps it, `Esc` clears it |
 | `s` | Sort by dependencies, or by state: in_progress, review, blocked, todo, done, dropped |
+| `Enter` | Chart: show the selected task in the Tasks tab |
+| `d` | Chart: hide done and dropped tasks; their dependents move up |
 | `?` | Help |
 | `q` | Quit |

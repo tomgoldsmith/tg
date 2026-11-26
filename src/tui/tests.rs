@@ -1,11 +1,14 @@
+use std::collections::BTreeSet;
+
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier};
 
 use crate::model::{Decision, DecisionStatus, Graph, Note, State, Task};
 use crate::store::Store;
 use crate::tui::app::{App, Tab};
+use crate::tui::chart;
 use crate::tui::source::Source;
 use crate::tui::ui;
 
@@ -258,7 +261,7 @@ fn the_decisions_tab_highlights_live_defaults_and_shows_who_ruled() {
         decision("D2", DecisionStatus::LiveDefault, None),
     ];
     let mut app = App::new(graph, "t".into());
-    press(&mut app, &[KeyCode::Tab]);
+    press(&mut app, &[KeyCode::BackTab]);
     assert_eq!(app.tab, Tab::Decisions);
 
     let terminal = terminal(&app);
@@ -276,4 +279,132 @@ fn the_decisions_tab_highlights_live_defaults_and_shows_who_ruled() {
     let detail = detail_pane(&screen);
     assert!(detail_line(&detail, "ruled by").contains("tom"));
     assert!(detail_line(&detail, "ruled at").contains("2026-11-26T12:00:00Z"));
+}
+
+fn graph_of(edges: &[(&str, &[&str])]) -> Graph {
+    let mut graph = Graph::new("g");
+    graph.tasks = edges
+        .iter()
+        .map(|(id, deps)| task(id, id, State::Todo, deps))
+        .collect();
+    graph
+}
+
+fn layer_list(graph: &Graph, hide_finished: bool) -> Vec<(String, usize)> {
+    chart::layers(graph, hide_finished).into_iter().collect()
+}
+
+fn pairs(list: &[(&str, usize)]) -> Vec<(String, usize)> {
+    list.iter().map(|(id, l)| ((*id).to_owned(), *l)).collect()
+}
+
+#[test]
+fn a_task_sits_one_layer_below_its_deepest_dep() {
+    assert_eq!(
+        layer_list(&diamond(), false),
+        pairs(&[("api", 1), ("cms", 1), ("e2e", 2), ("migrate", 0)])
+    );
+    let chain = graph_of(&[("a", &[]), ("b", &["a"]), ("c", &["b"])]);
+    assert_eq!(
+        layer_list(&chain, false),
+        pairs(&[("a", 0), ("b", 1), ("c", 2)])
+    );
+    let skip = graph_of(&[("A", &[]), ("B", &["A"]), ("D", &["A", "B"])]);
+    assert_eq!(
+        layer_list(&skip, false),
+        pairs(&[("A", 0), ("B", 1), ("D", 2)])
+    );
+}
+
+#[test]
+fn a_skip_edge_is_named_in_the_box_instead_of_drawn() {
+    let skip = graph_of(&[("A", &[]), ("B", &["A"]), ("D", &["A", "B"])]);
+    let laid = chart::lay_out(&skip, false, 118);
+    let drawn: Vec<(&str, &str)> = laid
+        .edges
+        .iter()
+        .map(|e| (e.from.as_str(), e.to.as_str()))
+        .collect();
+    assert_eq!(drawn, [("A", "B"), ("B", "D")]);
+    assert_eq!(laid.undrawn.get("D"), Some(&vec!["A".to_owned()]));
+
+    let mut app = App::new(skip, "t".into());
+    press(&mut app, &[KeyCode::Tab]);
+    assert!(screen(&app).iter().any(|l| l.contains("↑ A ")));
+}
+
+#[test]
+fn each_row_is_ordered_by_where_its_deps_sit_in_the_row_above() {
+    let graph = graph_of(&[
+        ("P", &[]),
+        ("Q", &[]),
+        ("R", &[]),
+        ("a", &["R"]),
+        ("b", &["P"]),
+        ("c", &["P", "R"]),
+        ("d", &["Q"]),
+    ]);
+    let rows = chart::rows(&graph, false);
+    assert_eq!(rows[0], ["P", "Q", "R"]);
+    assert_eq!(rows[1], ["b", "c", "d", "a"], "c and d tie at 1, then ID");
+}
+
+#[test]
+fn the_chain_is_everything_upstream_and_downstream_and_the_rest_is_dimmed() {
+    let expected: BTreeSet<String> = ["api", "e2e", "migrate"].map(String::from).into();
+    assert_eq!(chart::chain(&diamond(), "api"), expected);
+
+    let mut app = App::new(diamond(), "t".into());
+    press(&mut app, &[KeyCode::Tab]);
+    app.chart_select("api");
+    let terminal = terminal(&app);
+    let buffer = terminal.backend().buffer();
+    let screen = screen(&app);
+    let dimmed = |id: &str| {
+        let needle = format!(" {id} ");
+        let (y, byte) = screen
+            .iter()
+            .enumerate()
+            .find_map(|(y, l)| l.find(&needle).map(|b| (y, b)))
+            .unwrap();
+        let x = screen[y][..byte].chars().count() + 1;
+        buffer[(x as u16, y as u16)]
+            .modifier
+            .contains(Modifier::DIM)
+    };
+    assert!(dimmed("cms"));
+    assert!(!dimmed("api"));
+    assert!(!dimmed("e2e"));
+    assert!(!dimmed("migrate"));
+}
+
+#[test]
+fn d_hides_finished_tasks_and_their_dependents_move_up() {
+    let mut app = App::new(diamond(), "t".into());
+    press(&mut app, &[KeyCode::Tab, KeyCode::Char('d')]);
+    assert_eq!(app.tab, Tab::Chart);
+    assert_eq!(
+        layer_list(app.graph(), app.hide_finished),
+        pairs(&[("api", 0), ("cms", 0), ("e2e", 1)])
+    );
+    assert!(!app.chart().slots.iter().any(|s| s.id == "migrate"));
+}
+
+#[test]
+fn chart_keys_move_by_row_and_enter_shows_the_task_in_the_tasks_tab() {
+    let mut app = App::new(diamond(), "t".into());
+    press(
+        &mut app,
+        &[KeyCode::Char('f'), KeyCode::Char('f'), KeyCode::Tab],
+    );
+    assert_eq!(app.chart_selected_id().as_deref(), Some("migrate"));
+    press(&mut app, &[KeyCode::Char('j'), KeyCode::Char('l')]);
+    assert_eq!(app.chart_selected_id().as_deref(), Some("cms"));
+    press(&mut app, &[KeyCode::Char('j')]);
+    assert_eq!(app.chart_selected_id().as_deref(), Some("e2e"));
+
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(app.tab, Tab::Tasks);
+    assert_eq!(app.state_filter, None, "the in_progress filter hid e2e");
+    assert_eq!(app.selected_task().unwrap().id, "e2e");
 }

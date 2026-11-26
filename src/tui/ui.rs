@@ -6,6 +6,7 @@ use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Wrap}
 
 use crate::model::{Decision, DecisionStatus, Graph, State, Task};
 use crate::tui::app::{App, Sort, Tab};
+use crate::tui::chart_view;
 
 /// Below this width the list sits above the detail instead of beside it.
 const SIDE_BY_SIDE_WIDTH: u16 = 100;
@@ -58,6 +59,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
             draw_task_list(frame, list, app);
             draw_task_detail(frame, detail, app);
         }
+        Tab::Chart => chart_view::draw_chart(frame, body, app),
         Tab::Decisions => {
             draw_decision_list(frame, list, app);
             draw_decision_detail(frame, detail, app);
@@ -81,12 +83,20 @@ fn draw_tabs(frame: &mut Frame, area: Rect, app: &App) {
         Span::from(" "),
         tab("Tasks".into(), app.tab == Tab::Tasks),
         Span::from(" "),
+        tab("Chart".into(), app.tab == Tab::Chart),
+        Span::from(" "),
         tab(
             format!("Decisions ({})", app.decisions().len()),
             app.tab == Tab::Decisions,
         ),
     ]);
     frame.render_widget(tabs, area);
+    if app.tab == Tab::Chart && app.hide_finished {
+        frame.render_widget(
+            Line::from("done and dropped hidden ").right_aligned().dim(),
+            area,
+        );
+    }
     if app.tab == Tab::Tasks {
         let mut view = vec![
             match app.sort {
@@ -142,20 +152,35 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
     } else if let Some(error) = &app.error {
         Line::from(format!(" {error}")).fg(Color::Red)
     } else {
-        Line::from(" q quit · ? help · j/k move · Tab decisions · f state · r ready only · / filter · s sort").dim()
+        let keys = match app.tab {
+            Tab::Tasks => {
+                " q quit · ? help · Tab next tab · j/k move · f state · r ready only · / filter · s sort"
+            }
+            Tab::Chart => {
+                " q quit · ? help · Tab next tab · h/j/k/l move · Enter show in Tasks · d hide done and dropped"
+            }
+            Tab::Decisions => " q quit · ? help · Tab next tab · j/k move",
+        };
+        Line::from(keys).dim()
     };
     frame.render_widget(line, area);
 }
 
-const HELP: [(&str, &str); 11] = [
-    ("j / k, ↓ / ↑", "move"),
+const HELP: [(&str, &str); 14] = [
+    (
+        "j / k, ↓ / ↑",
+        "move; in the chart, to the nearest box a row down or up",
+    ),
+    ("h / l, ← / →", "chart: move along a row"),
     ("Home / End", "first / last"),
-    ("Tab", "switch between tasks and decisions"),
+    ("Tab", "next tab: tasks, chart, decisions"),
     ("f", "step the state filter: all, then each state"),
     ("r", "show only ready tasks"),
     ("/", "filter on ID and title; Enter keeps it, Esc clears it"),
     ("Esc", "clear the text filter"),
     ("s", "sort by dependencies or by state"),
+    ("Enter", "chart: show the selected task in the Tasks tab"),
+    ("d", "chart: hide done and dropped tasks"),
     ("?", "this help; any key but q closes it"),
     ("q", "quit"),
     (READY_MARK, "ready: todo, and every dep done or dropped"),
@@ -172,7 +197,7 @@ fn draw_help(frame: &mut Frame) {
         })
         .collect();
     let area = frame.area();
-    let width = 74.min(area.width);
+    let width = 76.min(area.width);
     let height = (HELP.len() as u16 + 2).min(area.height);
     let popup = Rect {
         x: area.x + (area.width - width) / 2,
