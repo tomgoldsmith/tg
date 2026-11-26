@@ -392,12 +392,17 @@ fn update_entry(
 
 /// The approved proposal's text; an approved entry whose proposal is gone was edited by hand.
 fn approved_text(entry: &Entry) -> Result<&str> {
-    entry.approved_text().ok_or_else(|| {
-        anyhow!(
-            "{} is approved, but its approved proposal {:?} is not among its proposals",
+    entry.approved_text().ok_or_else(|| match entry.approved {
+        Some(n) => anyhow!(
+            "{} is approved, but it has no proposal {n}: fix the book file, or reopen {} and approve again",
             entry.id,
-            entry.approved
-        )
+            entry.id
+        ),
+        None => anyhow!(
+            "{} is approved, but names no approved proposal: fix the book file, or reopen {} and approve again",
+            entry.id,
+            entry.id
+        ),
     })
 }
 
