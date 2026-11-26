@@ -161,6 +161,12 @@ One file per project at `$TG_HOME/<book>.copy.json`, beside the graphs and under
 
 A book records the absolute path of the project repo as its `root`, set by `tg copy init --root <path>` (the current directory by default). Every entry's `file` is relative to it. `add` and `set` refuse an absolute path or one that leads outside the root, and store the path with `.` and `..` resolved.
 
+`check`, `pending` and `applied` read each entry's file from a root they work out each time, and print it: as a `root` line in the human output and a `"root"` field in the JSON.
+
+1. `--root <path>`, or `TG_COPY_ROOT`, when given.
+2. Otherwise, when the current directory is inside a git worktree of the same repo as the book's root (`git rev-parse --git-common-dir` resolves to the same directory), the top level of that worktree, plus the book root's path below its own top level. An engineer applying copy in their own worktree checks their own files, while `pending` run from the main checkout still sees the code there.
+3. Otherwise the book's root.
+
 ### Placeholders
 
 Write the parts of a string the code fills in as `{name}` tokens: `This email would carry {size} of attachments`. `{{` and `}}` are literal braces, and a brace that opens or closes no token is kept as written.
@@ -186,9 +192,9 @@ Write the parts of a string the code fills in as `{name}` tokens: `This email wo
 | `tg copy note <ID> <text> [--by WHO]` | Append a note |
 | `tg copy list [--status S]... [--audience A] [--kind K] [--task T] [--file F]` | Table of ID, status, audience, kind, current text and, for an approved or proposed entry, the approved or latest proposed text, each cut to 40 characters |
 | `tg copy show <ID>` | Everything about one entry, with every proposal; `*` marks the approved one |
-| `tg copy check [<ID>...]` | Look for the current text in `root/file` for every entry not yet applied, or the IDs given. Reports `found` (exactly once), `missing` or `multiple(n)`, with line numbers. When it is missing and the root is in a git repo, it searches the repo with `git grep -F` on the longest run of wording without a placeholder or whitespace, tracked files and untracked ones that are not ignored (with `grep.fullName`, `grep.fallbackToNoIndex` and colour pinned, so your git config does not change the result), confirms each hit with the full match and lists the candidates as `file:line`, so `set --file` can fix the entry. Exits 0 whatever it finds |
-| `tg copy pending` | Approved entries with their new text and the same check: the worklist for applying them |
-| `tg copy applied <ID> --sha SHA [--force]` | Record an approved entry as applied. Refuses, and names what it found, unless the new text is in `root/file` exactly once and the old text is gone from it, apart from matches contained in a match of the new text (so `Save` → `Save changes` passes, while `Save your changes` → `Save` does not until the old wording is gone); `--force` records it anyway. Then makes the new text the current `text`, sets `applied` and records the sha and time |
+| `tg copy check [<ID>...] [--root P]` | Look for the current text in `root/file` for every entry not yet applied, or the IDs given. Reports `found` (exactly once), `missing` or `multiple(n)`, with line numbers. When it is missing and the root is in a git repo, it searches the repo with `git grep -F` on the longest run of wording without a placeholder or whitespace, tracked files and untracked ones that are not ignored (with `grep.fullName`, `grep.fallbackToNoIndex` and colour pinned, so your git config does not change the result), confirms each hit with the full match and lists the candidates as `file:line`, so `set --file` can fix the entry. Exits 0 whatever it finds |
+| `tg copy pending [--root P]` | Approved entries with their new text and the same check: the worklist for applying them |
+| `tg copy applied <ID> --sha SHA [--force] [--root P]` | Record an approved entry as applied. Refuses, and names the root it read and what it found, unless the new text is in `root/file` exactly once and the old text is gone from it, apart from matches contained in a match of the new text (so `Save` → `Save changes` passes, while `Save your changes` → `Save` does not until the old wording is gone); `--force` records it anyway. Then makes the new text the current `text`, sets `applied` and records the sha and time |
 | `tg copy rm <ID>` | Remove an entry |
 
 Kinds: `button`, `label`, `heading`, `body`, `error`, `toast`, `empty`, `notification`, `email`, `tooltip`, `other`. Audiences: `customer`, `staff`. Statuses: `draft`, `proposed`, `approved`, `kept`, `applied`.
@@ -248,8 +254,9 @@ Other commands:
 |---|---|
 | `init` | The new book: `{ "created_at", "entries": [], "name", "root", "version": 1 }` |
 | `books` | `["web"]` |
-| `check` | An array of `{ "check", "file", "id", "text" }` |
-| `pending` | An array of `{ "audience", "check", "file", "id", "kind", "new_text", "task", "text" }`, where `check` is the result for the current `text` |
+| `check` | An array of `{ "check", "file", "id", "root", "text" }`, where `root` is the directory the file was read from |
+| `pending` | An array of `{ "audience", "check", "file", "id", "kind", "new_text", "root", "task", "text" }`, where `check` is the result for the current `text` |
+| `applied` | The entry, with `"root"` added: the directory the file was read from |
 | `rm` | `{ "removed": <entry> }` |
 
 ### A manager agent's session
@@ -276,7 +283,8 @@ tg copy keep CANCEL --by tom
 
 # Apply in one pass: hand the worklist to one engineer
 tg copy --json pending > copy-worklist.json
-#   ... the engineer edits src/upload.tsx and the tests that assert the strings, commits 1a2b3c4 ...
+#   ... the engineer edits src/upload.tsx and the tests that assert the strings in their
+#   worktree, commits 1a2b3c4, and runs `applied` from that worktree ...
 tg copy applied SAVE --sha 1a2b3c4
 tg copy applied SIZE --sha 1a2b3c4
 tg copy pending                     # no approved entries

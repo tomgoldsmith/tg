@@ -242,10 +242,19 @@ pub enum CopyCommand {
     Check {
         /// Entries to check; every entry not yet applied when none are given
         ids: Vec<String>,
+        /// Read files from this directory instead of the book's root; by default, the same place
+        /// in the git worktree holding the current directory when it belongs to the book's repo
+        #[arg(long, value_name = "PATH", env = "TG_COPY_ROOT")]
+        root: Option<String>,
     },
 
     /// Approved entries with their new text: the worklist for applying them
-    Pending,
+    Pending {
+        /// Read files from this directory instead of the book's root; by default, the same place
+        /// in the git worktree holding the current directory when it belongs to the book's repo
+        #[arg(long, value_name = "PATH", env = "TG_COPY_ROOT")]
+        root: Option<String>,
+    },
 
     /// Record that an approved entry's new text is in the code
     Applied {
@@ -256,6 +265,10 @@ pub enum CopyCommand {
         /// Record it even though the file does not show the change
         #[arg(long)]
         force: bool,
+        /// Read files from this directory instead of the book's root; by default, the same place
+        /// in the git worktree holding the current directory when it belongs to the book's repo
+        #[arg(long, value_name = "PATH", env = "TG_COPY_ROOT")]
+        root: Option<String>,
     },
 
     /// Remove an entry

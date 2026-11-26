@@ -30,7 +30,8 @@ impl Env {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_tg"));
         cmd.env("TG_HOME", self.home.path())
             .env("TG_BOOK", "web")
-            .env_remove("TG_GRAPH");
+            .env_remove("TG_GRAPH")
+            .env_remove("TG_COPY_ROOT");
         cmd
     }
 
@@ -909,4 +910,119 @@ fn the_repo_search_ignores_git_config_that_changes_its_output() {
         all[0]["check"]["candidates"],
         json!([{ "file": "src/moved.tsx", "line": 1 }])
     );
+}
+
+fn commit_all(dir: &Path, message: &str) {
+    git(dir, &["add", "-A"]);
+    git(
+        dir,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        ],
+    );
+}
+
+#[test]
+fn check_pending_and_applied_read_the_worktree_they_run_in() {
+    let env = Env::new();
+    let main = env.root();
+    git(&main, &["init", "-q"]);
+    env.write("web/src/a.tsx", "<Button>Save</Button>\n");
+    env.write("other.txt", "x\n");
+    commit_all(&main, "start");
+    let main_web = main.join("web");
+    env.run(&["copy", "init", "sub", "--root", main_web.to_str().unwrap()]);
+    let sub = |dir: &Path| {
+        let mut cmd = env.tg();
+        cmd.env("TG_BOOK", "sub").current_dir(dir);
+        cmd
+    };
+    for args in [
+        &[
+            "copy",
+            "add",
+            "E1",
+            "Save",
+            "--file",
+            "src/a.tsx",
+            "--kind",
+            "button",
+            "--audience",
+            "customer",
+        ][..],
+        &["copy", "propose", "E1", "Store", "--by", "writer"],
+        &["copy", "approve", "E1", "--by", "tom"],
+    ] {
+        sub(&main).args(args).assert().success();
+    }
+
+    let holder = tempfile::tempdir().unwrap();
+    let wt = holder.path().join("wt");
+    git(
+        &main,
+        &["worktree", "add", "-q", "-b", "copy", wt.to_str().unwrap()],
+    );
+    std::fs::write(wt.join("web/src/a.tsx"), "<Button>Store</Button>\n").unwrap();
+    commit_all(&wt, "apply copy");
+    let wt_web = wt.join("web").canonicalize().unwrap();
+    let json_in = |dir: &Path, args: &[&str]| -> Value {
+        let out = sub(dir).arg("--json").args(args).assert().success();
+        serde_json::from_slice(&out.get_output().stdout).unwrap()
+    };
+
+    let from_main = json_in(&main, &["copy", "pending"]);
+    assert_eq!(from_main[0]["check"]["result"], "found");
+    assert_eq!(from_main[0]["root"], main_web.to_str().unwrap());
+
+    let from_wt = json_in(&wt.join("web/src"), &["copy", "check", "E1"]);
+    assert_eq!(from_wt[0]["check"]["result"], "missing");
+    assert_eq!(from_wt[0]["root"], wt_web.to_str().unwrap());
+
+    let refused = sub(&main)
+        .args(["copy", "applied", "E1", "--sha", "abc1234"])
+        .assert()
+        .failure();
+    let err = String::from_utf8_lossy(&refused.get_output().stderr).into_owned();
+    assert!(err.contains("the new text is not in src/a.tsx"), "{err}");
+    assert!(
+        err.contains(&format!("root {}", main_web.display())),
+        "{err}"
+    );
+
+    let overridden = sub(&main)
+        .env("TG_COPY_ROOT", &wt_web)
+        .args(["--json", "copy", "check", "E1"])
+        .assert()
+        .success();
+    let overridden: Value = serde_json::from_slice(&overridden.get_output().stdout).unwrap();
+    assert_eq!(overridden[0]["root"], wt_web.to_str().unwrap());
+    assert_eq!(overridden[0]["check"]["result"], "missing");
+
+    let applied = json_in(&wt, &["copy", "applied", "E1", "--sha", "abc1234"]);
+    assert_eq!(applied["status"], "applied");
+    assert_eq!(applied["root"], wt_web.to_str().unwrap());
+}
+
+#[test]
+fn root_flag_overrides_and_must_be_a_directory() {
+    let env = Env::new();
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::write(elsewhere.path().join("a.tsx"), "Save\n").unwrap();
+    env.add("E1", "Save", "a.tsx");
+    let given = elsewhere.path().to_str().unwrap();
+    let checked = env.json(&["copy", "check", "E1", "--root", given]);
+    assert_eq!(checked[0]["check"]["result"], "found");
+    assert_eq!(checked[0]["root"], given);
+    let missing = elsewhere.path().join("nope");
+    let err = env.fails(&["copy", "check", "--root", missing.to_str().unwrap()]);
+    assert!(err.contains("is not a directory"), "{err}");
 }

@@ -2,8 +2,7 @@ mod check;
 pub mod model;
 mod placeholder;
 mod render;
-
-use std::path::Path;
+mod root;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
@@ -281,8 +280,9 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
             })?;
             Ok(Output::new(to_json(&entry), format!("noted on {id}")))
         }
-        CopyCommand::Check { ids } => {
+        CopyCommand::Check { ids, root } => {
             let book = store.read(name)?;
+            let root = root::files_root(&book.root, root)?;
             let entries: Vec<&Entry> = if ids.is_empty() {
                 book.entries
                     .iter()
@@ -291,35 +291,37 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
             } else {
                 ids.iter().map(|id| book.entry(id)).collect::<Result<_>>()?
             };
-            let root = Path::new(&book.root);
             let checked: Vec<(&Entry, check::Check)> = entries
                 .into_iter()
-                .map(|e| (e, check::check(root, &e.file, &e.text)))
+                .map(|e| (e, check::check(&root, &e.file, &e.text)))
                 .collect();
+            let shown_root = root.display().to_string();
             let json: Vec<Value> = checked
                 .iter()
                 .map(|(e, c)| {
-                    json!({ "id": e.id, "file": e.file, "text": e.text, "check": to_json(c) })
+                    json!({ "id": e.id, "file": e.file, "text": e.text, "root": shown_root, "check": to_json(c) })
                 })
                 .collect();
             let human = if checked.is_empty() {
                 "no entries to check".to_owned()
             } else {
-                render::check_table(&checked)
+                format!("root {shown_root}\n{}", render::check_table(&checked))
             };
             Ok(Output::new(json!(json), human))
         }
-        CopyCommand::Pending => {
+        CopyCommand::Pending { root } => {
             let book = store.read(name)?;
-            let root = Path::new(&book.root);
+            let root = root::files_root(&book.root, root)?;
+            let shown_root = root.display().to_string();
             let mut json = Vec::new();
             let mut items = Vec::new();
             for entry in book.entries.iter().filter(|e| e.status == Status::Approved) {
                 let new_text = approved_text(entry)?;
-                let check = check::check(root, &entry.file, &entry.text);
+                let check = check::check(&root, &entry.file, &entry.text);
                 json.push(json!({
                     "id": entry.id,
                     "file": entry.file,
+                    "root": shown_root,
                     "kind": entry.kind,
                     "audience": entry.audience,
                     "task": entry.task,
@@ -332,13 +334,19 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
             let human = if items.is_empty() {
                 "no approved entries".to_owned()
             } else {
-                render::pending(&items)
+                format!("root {shown_root}\n\n{}", render::pending(&items))
             };
             Ok(Output::new(json!(json), human))
         }
-        CopyCommand::Applied { id, sha, force } => {
+        CopyCommand::Applied {
+            id,
+            sha,
+            force,
+            root,
+        } => {
+            let root = root::files_root(&store.read(name)?.root, root)?;
+            let shown_root = root.display().to_string();
             let entry = store.update(name, |book| {
-                let root = Path::new(&book.root).to_path_buf();
                 let entry = book.entry_mut(&id)?;
                 if entry.status != Status::Approved {
                     bail!(
@@ -350,7 +358,7 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
                 let problems = check::applied_problems(&root, &entry.file, &entry.text, &new_text);
                 if !problems.is_empty() && !force {
                     bail!(
-                        "cannot mark {id} applied: {}. Change the code first, point --file at the right file with `tg copy set {id} --file`, or pass --force",
+                        "cannot mark {id} applied from root {shown_root}: {}. Change the code first, point --file at the right file with `tg copy set {id} --file`, run it from the worktree that holds the change or pass --root, or pass --force",
                         problems.join("; ")
                     );
                 }
@@ -361,10 +369,12 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
                 entry.touch();
                 Ok(entry.clone())
             })?;
+            let mut json = to_json(&entry);
+            json["root"] = json!(shown_root);
             Ok(Output::new(
-                to_json(&entry),
+                json,
                 format!(
-                    "{id} applied in {}",
+                    "{id} applied in {} (root {shown_root})",
                     entry.applied_sha.as_deref().unwrap_or("")
                 ),
             ))
