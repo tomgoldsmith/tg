@@ -404,3 +404,196 @@ fn concurrent_adds_to_one_book_all_land() {
     }
     assert_eq!(env.file()["entries"].as_array().unwrap().len(), 20);
 }
+
+fn propose(env: &Env, id: &str, text: &str) -> Value {
+    env.json(&["copy", "propose", id, text, "--by", "writer"])
+}
+
+#[test]
+fn propose_numbers_proposals_and_sets_proposed() {
+    let env = Env::new();
+    env.add("E1", "Save", "src/a.tsx");
+    let first = env.json(&[
+        "copy",
+        "propose",
+        "E1",
+        "Save changes",
+        "--by",
+        "writer",
+        "--note",
+        "clearer",
+    ]);
+    assert_eq!(first["status"], "proposed");
+    assert_eq!(first["proposals"][0]["n"], 1);
+    assert_eq!(first["proposals"][0]["by"], "writer");
+    assert_eq!(first["proposals"][0]["note"], "clearer");
+    let second = propose(&env, "E1", "Save your changes");
+    assert_eq!(second["proposals"][1]["n"], 2);
+    assert_eq!(second["proposals"][1]["note"], json!(null));
+}
+
+#[test]
+fn propose_refuses_different_placeholders_and_names_them() {
+    let env = Env::new();
+    env.add(
+        "E1",
+        "This email would carry {size} of {count} attachments",
+        "src/a.tsx",
+    );
+    let err = env.fails(&[
+        "copy",
+        "propose",
+        "E1",
+        "Attachments total {limit} across {count}",
+        "--by",
+        "writer",
+    ]);
+    assert!(err.contains("missing {size}; extra {limit}"), "{err}");
+    assert!(err.contains("--force"), "{err}");
+
+    let err = env.fails(&[
+        "copy",
+        "propose",
+        "E1",
+        "{{size}} and {count}",
+        "--by",
+        "writer",
+    ]);
+    assert!(err.contains("missing {size}"), "{err}");
+    assert_eq!(env.file()["entries"][0]["proposals"], json!([]));
+
+    propose(&env, "E1", "{count} attachments come to {size}");
+    let forced = env.json(&[
+        "copy", "propose", "E1", "Too big", "--by", "writer", "--force",
+    ]);
+    assert_eq!(forced["proposals"][1]["text"], "Too big");
+}
+
+#[test]
+fn approve_needs_a_proposal_and_defaults_to_the_latest() {
+    let env = Env::new();
+    env.add("E1", "Save", "src/a.tsx");
+    let err = env.fails(&["copy", "approve", "E1", "--by", "tom"]);
+    assert!(err.contains("E1 has no proposals"), "{err}");
+    assert_eq!(env.file()["entries"][0]["status"], "draft");
+
+    propose(&env, "E1", "Save changes");
+    propose(&env, "E1", "Save your changes");
+    let approved = env.json(&["copy", "approve", "E1", "--by", "tom"]);
+    assert_eq!(approved["status"], "approved");
+    assert_eq!(approved["approved"], 2);
+    assert_eq!(approved["approved_by"], "tom");
+    let first = env.json(&["copy", "approve", "E1", "--by", "tom", "--proposal", "1"]);
+    assert_eq!(first["approved"], 1);
+    let err = env.fails(&["copy", "approve", "E1", "--by", "tom", "--proposal", "3"]);
+    assert!(err.contains("no proposal 3"), "{err}");
+
+    let listed = env
+        .tg()
+        .args(["copy", "list"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let listed = String::from_utf8(listed).unwrap();
+    assert!(listed.contains("Save changes"), "{listed}");
+    assert!(!listed.contains("Save your changes"), "{listed}");
+}
+
+#[test]
+fn keep_and_reopen_move_between_statuses() {
+    let env = Env::new();
+    env.add("E1", "Save", "src/a.tsx");
+    let kept = env.json(&["copy", "keep", "E1", "--by", "tom"]);
+    assert_eq!(kept["status"], "kept");
+    assert_eq!(kept["kept_by"], "tom");
+    let reopened = env.json(&["copy", "reopen", "E1"]);
+    assert_eq!(reopened["status"], "draft");
+    assert_eq!(reopened["kept_by"], json!(null));
+
+    propose(&env, "E1", "Save changes");
+    env.run(&["copy", "approve", "E1", "--by", "tom"]);
+    let reopened = env.json(&["copy", "reopen", "E1"]);
+    assert_eq!(reopened["status"], "proposed");
+    assert_eq!(reopened["approved"], json!(null));
+    assert_eq!(reopened["approved_by"], json!(null));
+
+    let err = env.fails(&["copy", "reopen", "E1"]);
+    assert!(
+        err.contains("E1 is proposed: only an approved or kept entry can be reopened"),
+        "{err}"
+    );
+
+    env.run(&["copy", "approve", "E1", "--by", "tom"]);
+    let kept = env.json(&["copy", "keep", "E1", "--by", "tom"]);
+    assert_eq!(kept["approved"], json!(null));
+    let proposed = propose(&env, "E1", "Save it");
+    assert_eq!(proposed["status"], "proposed");
+    assert_eq!(proposed["kept_by"], json!(null));
+}
+
+#[test]
+fn an_applied_entry_refuses_new_proposals_approval_and_keep() {
+    let env = Env::new();
+    env.add("E1", "Save", "src/a.tsx");
+    propose(&env, "E1", "Save changes");
+    let mut file = env.file();
+    file["entries"][0]["status"] = json!("applied");
+    std::fs::write(env.book_file(), file.to_string()).unwrap();
+
+    let err = env.fails(&["copy", "propose", "E1", "Store", "--by", "writer"]);
+    assert!(err.contains("E1 is applied"), "{err}");
+    assert!(err.contains("add a new entry"), "{err}");
+    for args in [
+        &["copy", "approve", "E1", "--by", "tom"][..],
+        &["copy", "keep", "E1", "--by", "tom"],
+    ] {
+        assert!(env.fails(args).contains("E1 is applied"), "{args:?}");
+    }
+    assert_eq!(
+        env.file()["entries"][0]["proposals"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn set_text_on_an_approved_entry_rechecks_the_approved_placeholders() {
+    let env = Env::new();
+    env.add("E1", "Carry {size}", "src/a.tsx");
+    propose(&env, "E1", "This email carries {size}");
+    env.run(&["copy", "approve", "E1", "--by", "tom"]);
+
+    let same = env.json(&["copy", "set", "E1", "--text", "Carries {size}"]);
+    assert_eq!(same["text"], "Carries {size}");
+    assert_eq!(same["status"], "approved");
+    assert_eq!(same["approved"], 1);
+
+    let err = env.fails(&["copy", "set", "E1", "--text", "Carries {bytes}"]);
+    assert!(
+        err.contains("approved proposal 1's placeholders differ from the new text's: missing {bytes}; extra {size}"),
+        "{err}"
+    );
+    assert_eq!(env.file()["entries"][0]["text"], "Carries {size}");
+
+    let forced = env.json(&["copy", "set", "E1", "--text", "Carries {bytes}", "--force"]);
+    assert_eq!(forced["text"], "Carries {bytes}");
+    assert_eq!(forced["status"], "approved");
+}
+
+#[test]
+fn note_appends_and_rm_removes() {
+    let env = Env::new();
+    env.add("E1", "Save", "src/a.tsx");
+    env.add("E2", "Cancel", "src/a.tsx");
+    let noted = env.json(&["copy", "note", "E1", "ask legal", "--by", "em"]);
+    assert_eq!(noted["notes"][0]["by"], "em");
+    assert_eq!(noted["notes"][0]["text"], "ask legal");
+    let removed = env.json(&["copy", "rm", "E1"]);
+    assert_eq!(removed["removed"]["id"], "E1");
+    assert_eq!(ids(&env.file()["entries"]), ["E2"]);
+    assert!(env.fails(&["copy", "rm", "E1"]).contains("no entry E1"));
+}

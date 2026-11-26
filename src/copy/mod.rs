@@ -1,14 +1,15 @@
 pub mod model;
+mod placeholder;
 mod render;
 
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 
 use crate::cli::{CopyCommand, EntryChanges, EntryField};
-use crate::model::{Note, validate_name};
+use crate::model::{Note, now, validate_name};
 use crate::store::DocStore;
 use crate::{Output, to_json};
-use model::{Book, Entry, NewEntry, relative_file};
+use model::{Book, Entry, NewEntry, Proposal, Status, relative_file};
 
 /// The copybooks in `$TG_HOME`, one `<book>.copy.json` each.
 pub type BookStore = DocStore<Book>;
@@ -157,7 +158,152 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
             let entry = book.entry(&id)?;
             Ok(Output::new(to_json(entry), render::entry_detail(entry)))
         }
+        CopyCommand::Propose {
+            id,
+            text,
+            by,
+            note,
+            force,
+        } => {
+            let text = non_empty("proposal", text)?;
+            let entry = update_entry(store, name, &id, |entry| {
+                if entry.status == Status::Applied {
+                    bail!(
+                        "{id} is applied: its text is in the code now; add a new entry to change it again"
+                    );
+                }
+                if let Some(d) = placeholder::diff(&entry.text, &text)
+                    && !force
+                {
+                    bail!(
+                        "the proposal's placeholders differ from the current text's: {d}. Keep the same placeholders, or pass --force to propose it anyway"
+                    );
+                }
+                let n = entry.proposals.last().map_or(1, |p| p.n + 1);
+                entry.proposals.push(Proposal {
+                    n,
+                    at: now(),
+                    by,
+                    text,
+                    note,
+                });
+                entry.status = Status::Proposed;
+                clear_decision(entry);
+                Ok(())
+            })?;
+            let n = entry.proposals.last().map_or(0, |p| p.n);
+            Ok(Output::new(
+                to_json(&entry),
+                format!("proposal {n} on {id}"),
+            ))
+        }
+        CopyCommand::Approve { id, by, proposal } => {
+            let entry = update_entry(store, name, &id, |entry| {
+                if entry.status == Status::Applied {
+                    bail!("{id} is applied: add a new entry to change it again");
+                }
+                let Some(latest) = entry.proposals.last() else {
+                    bail!("{id} has no proposals: propose wording first, or keep the current text");
+                };
+                let n = proposal.unwrap_or(latest.n);
+                if entry.proposal(n).is_none() {
+                    bail!("{id} has no proposal {n}: it has 1 to {}", latest.n);
+                }
+                entry.status = Status::Approved;
+                clear_decision(entry);
+                entry.approved = Some(n);
+                entry.approved_by = Some(by);
+                Ok(())
+            })?;
+            let n = entry.approved.unwrap_or_default();
+            Ok(Output::new(
+                to_json(&entry),
+                format!("approved proposal {n} on {id}"),
+            ))
+        }
+        CopyCommand::Keep { id, by } => {
+            let entry = update_entry(store, name, &id, |entry| {
+                if entry.status == Status::Applied {
+                    bail!("{id} is applied: add a new entry to change it again");
+                }
+                entry.status = Status::Kept;
+                clear_decision(entry);
+                entry.kept_by = Some(by);
+                Ok(())
+            })?;
+            Ok(Output::new(
+                to_json(&entry),
+                format!("{id} keeps its current text"),
+            ))
+        }
+        CopyCommand::Reopen { id } => {
+            let entry = update_entry(store, name, &id, |entry| {
+                if !matches!(entry.status, Status::Approved | Status::Kept) {
+                    bail!(
+                        "{id} is {}: only an approved or kept entry can be reopened",
+                        entry.status
+                    );
+                }
+                entry.status = if entry.proposals.is_empty() {
+                    Status::Draft
+                } else {
+                    Status::Proposed
+                };
+                clear_decision(entry);
+                Ok(())
+            })?;
+            let human = format!("reopened {id}: {}", entry.status);
+            Ok(Output::new(to_json(&entry), human))
+        }
+        CopyCommand::Note { id, text, by } => {
+            let entry = update_entry(store, name, &id, |entry| {
+                entry.notes.push(Note {
+                    at: now(),
+                    by,
+                    text,
+                });
+                Ok(())
+            })?;
+            Ok(Output::new(to_json(&entry), format!("noted on {id}")))
+        }
+        CopyCommand::Rm { id } => {
+            let entry = store.update(name, |book| {
+                book.entry(&id)?;
+                let index = book
+                    .entries
+                    .iter()
+                    .position(|e| e.id == id)
+                    .expect("checked above");
+                Ok(book.entries.remove(index))
+            })?;
+            Ok(Output::new(
+                json!({ "removed": to_json(&entry) }),
+                format!("removed {id}"),
+            ))
+        }
     }
+}
+
+/// Runs `change` on one entry, marks it updated and saves the book; returns the entry as saved.
+fn update_entry(
+    store: &BookStore,
+    name: &str,
+    id: &str,
+    change: impl FnOnce(&mut Entry) -> Result<()>,
+) -> Result<Entry> {
+    store.update(name, |book| {
+        let entry = book.entry_mut(id)?;
+        change(entry)?;
+        entry.touch();
+        Ok(entry.clone())
+    })
+}
+
+/// Forgets an approval or a decision to keep, for an entry whose status is changing.
+fn clear_decision(entry: &mut Entry) {
+    entry.approved = None;
+    entry.approved_by = None;
+    entry.kept_by = None;
 }
 
 fn apply_changes(entry: &mut Entry, changes: EntryChanges, root: &str) -> Result<()> {
@@ -168,6 +314,7 @@ fn apply_changes(entry: &mut Entry, changes: EntryChanges, root: &str) -> Result
         audience,
         task,
         clear,
+        force,
     } = changes;
     if task.is_some() && clear.contains(&EntryField::Task) {
         bail!("--task and --clear task both given: pick one");
@@ -182,7 +329,18 @@ fn apply_changes(entry: &mut Entry, changes: EntryChanges, root: &str) -> Result
         bail!("nothing to change: pass a field such as --text, or --clear task");
     }
     if let Some(text) = text {
-        entry.text = non_empty("text", text)?;
+        let text = non_empty("text", text)?;
+        if let Some(n) = entry.approved.filter(|_| entry.status == Status::Approved)
+            && let Some(approved) = entry.approved_text()
+            && let Some(d) = placeholder::diff(&text, approved)
+            && !force
+        {
+            bail!(
+                "approved proposal {n}'s placeholders differ from the new text's: {d}. Reopen {} and propose again, or pass --force to keep the approval",
+                entry.id
+            );
+        }
+        entry.text = text;
     }
     if let Some(file) = file {
         entry.file = relative_file(&file, root)?;

@@ -174,6 +174,49 @@ pub enum CopyCommand {
         changes: EntryChanges,
     },
 
+    /// Propose new wording for an entry
+    Propose {
+        id: String,
+        text: String,
+        /// Who proposes it
+        #[arg(long)]
+        by: String,
+        #[arg(long)]
+        note: Option<String>,
+        /// Propose it even though its placeholders differ from the current text's
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Approve a proposal; the latest one unless --proposal says otherwise
+    Approve {
+        id: String,
+        /// Who approves it
+        #[arg(long)]
+        by: String,
+        #[arg(long, value_name = "N")]
+        proposal: Option<u32>,
+    },
+
+    /// Keep the current wording
+    Keep {
+        id: String,
+        /// Who decided to keep it
+        #[arg(long)]
+        by: String,
+    },
+
+    /// Take an approved or kept entry back to proposed, or to draft without proposals
+    Reopen { id: String },
+
+    /// Append a note to an entry
+    Note {
+        id: String,
+        text: String,
+        #[arg(long)]
+        by: Option<String>,
+    },
+
     /// List entries
     List {
         /// Only entries with this status; repeat for several
@@ -191,6 +234,9 @@ pub enum CopyCommand {
 
     /// Everything about one entry, including every proposal
     Show { id: String },
+
+    /// Remove an entry
+    Rm { id: String },
 }
 
 #[derive(Debug, Args)]
@@ -208,6 +254,9 @@ pub struct EntryChanges {
     /// Unset an optional field
     #[arg(long, value_name = "FIELD")]
     pub clear: Vec<EntryField>,
+    /// Keep the approval even though the new text's placeholders differ from the approved proposal's
+    #[arg(long)]
+    pub force: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
