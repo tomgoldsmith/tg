@@ -788,3 +788,57 @@ fn applied_counts_placeholders_as_wildcards_and_force_overrides() {
     assert_eq!(forced["status"], "applied");
     assert_eq!(forced["text"], "Close window");
 }
+
+#[test]
+fn applied_refuses_old_text_that_only_overlaps_the_new_text() {
+    let env = Env::new();
+    env.write("a.tsx", "<Button>Save your changes</Button>\n");
+    env.add("E1", "Save your changes", "a.tsx");
+    approve(&env, "E1", "Save");
+    let err = env.fails(&["copy", "applied", "E1", "--sha", "abc1234"]);
+    assert!(
+        err.contains("the old text is still in a.tsx (line 1)"),
+        "{err}"
+    );
+    assert_eq!(env.file()["entries"][0]["status"], "approved");
+
+    env.write("a.tsx", "<Button>Save</Button>\n");
+    assert_eq!(
+        env.json(&["copy", "applied", "E1", "--sha", "abc1234"])["status"],
+        "applied"
+    );
+}
+
+#[test]
+fn applied_ignores_old_text_contained_in_the_new_text() {
+    let env = Env::new();
+    env.write("a.tsx", "<Button>Save changes</Button>\n");
+    env.add("E1", "Save", "a.tsx");
+    approve(&env, "E1", "Save changes");
+    assert_eq!(
+        env.json(&["copy", "applied", "E1", "--sha", "abc1234"])["status"],
+        "applied"
+    );
+}
+
+#[test]
+fn approve_rechecks_placeholders_against_the_current_text() {
+    let env = Env::new();
+    env.add("E1", "Carry {size}", "src/a.tsx");
+    propose(&env, "E1", "This email carries {size}");
+    env.run(&["copy", "set", "E1", "--text", "Carry {bytes}"]);
+    assert_eq!(env.file()["entries"][0]["status"], "proposed");
+
+    let err = env.fails(&["copy", "approve", "E1", "--by", "tom"]);
+    assert!(
+        err.contains("proposal 1's placeholders differ from the current text's: missing {bytes}; extra {size}"),
+        "{err}"
+    );
+    assert!(err.contains("--force"), "{err}");
+    assert_eq!(env.file()["entries"][0]["status"], "proposed");
+    assert_eq!(env.file()["entries"][0]["approved"], json!(null));
+
+    let forced = env.json(&["copy", "approve", "E1", "--by", "tom", "--force"]);
+    assert_eq!(forced["status"], "approved");
+    assert_eq!(forced["approved"], 1);
+}

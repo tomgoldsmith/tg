@@ -116,7 +116,8 @@ pub fn lines_phrase(lines: &[usize]) -> String {
 }
 
 /// Why `new_text` cannot be recorded as applied to `root/file`: it must be there exactly once,
-/// and `old_text` must be gone apart from where it lies inside the new text. Empty when it can.
+/// and `old_text` must be gone, apart from matches contained in a match of the new text. Empty
+/// when it can.
 pub fn applied_problems(root: &Path, file: &str, old_text: &str, new_text: &str) -> Vec<String> {
     let new = match find_in_file(root, file, new_text) {
         Ok(matches) => matches,
@@ -135,7 +136,7 @@ pub fn applied_problems(root: &Path, file: &str, old_text: &str, new_text: &str)
         let old: Vec<usize> = find_in_file(root, file, old_text)
             .unwrap_or_default()
             .iter()
-            .filter(|m| !new.iter().any(|n| n.overlaps(m)))
+            .filter(|m| !new.iter().any(|n| n.contains(m)))
             .map(|m| m.line)
             .collect();
         if !old.is_empty() {

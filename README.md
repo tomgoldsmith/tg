@@ -166,6 +166,7 @@ A book records the absolute path of the project repo as its `root`, set by `tg c
 Write the parts of a string the code fills in as `{name}` tokens: `This email would carry {size} of attachments`. `{{` and `}}` are literal braces, and a brace that opens or closes no token is kept as written.
 
 - `propose` refuses wording whose placeholders differ from the current text's, counting repeats, and names the missing and extra tokens: `missing {size}; extra {limit}`. `--force` proposes it anyway.
+- `approve` checks the chosen proposal against the current text the same way, since `set --text` may have changed the text after the proposal was made; `--force` approves it anyway.
 - `set --text` on an approved entry checks the approved proposal against the new text the same way and keeps the approval; `--force` keeps it even when they differ.
 - When `check`, `pending` and `applied` look for a text in the code, each `{name}` matches a run of one or more characters on the same line, so `{size}` matches `${formatBytes(size)}`. Everything else, line breaks included, must match exactly.
 
@@ -178,7 +179,7 @@ Write the parts of a string the code fills in as `{name}` tokens: `This email wo
 | `tg copy add <ID> <text> --file F --kind K --audience A [--task T] [--note N]` | Capture a string as `draft`. IDs follow the task ID pattern |
 | `tg copy set <ID> [--text T] [--file F] [--kind K] [--audience A] [--task T] [--clear task] [--force]` | Change only the given fields, for when the code changed underneath the entry |
 | `tg copy propose <ID> <text> --by WHO [--note N] [--force]` | Add proposal 1, 2, … and set `proposed`, dropping any approval or keep. Refused on an applied entry: add a new entry instead |
-| `tg copy approve <ID> --by WHO [--proposal N]` | Approve proposal `N`, the latest by default, and set `approved`. Refused without proposals and on an applied entry |
+| `tg copy approve <ID> --by WHO [--proposal N] [--force]` | Approve proposal `N`, the latest by default, and set `approved`. Refused without proposals, on an applied entry, and when the proposal's placeholders differ from the current text's |
 | `tg copy keep <ID> --by WHO` | Keep the current text and set `kept`. Refused on an applied entry |
 | `tg copy reopen <ID>` | Take an approved or kept entry back to `proposed`, or to `draft` if it has no proposals |
 | `tg copy note <ID> <text> [--by WHO]` | Append a note |
@@ -186,7 +187,7 @@ Write the parts of a string the code fills in as `{name}` tokens: `This email wo
 | `tg copy show <ID>` | Everything about one entry, with every proposal; `*` marks the approved one |
 | `tg copy check [<ID>...]` | Look for the current text in `root/file` for every entry not yet applied, or the IDs given. Reports `found` (exactly once), `missing` or `multiple(n)`, with line numbers. When it is missing and the root is in a git repo, it searches the repo with `git grep -F` on the longest stretch of wording without a placeholder or line break, tracked files and untracked ones that are not ignored, confirms each hit with the full match and lists the candidates as `file:line`, so `set --file` can fix the entry. Exits 0 whatever it finds |
 | `tg copy pending` | Approved entries with their new text and the same check: the worklist for applying them |
-| `tg copy applied <ID> --sha SHA [--force]` | Record an approved entry as applied. Refuses, and names what it found, unless the new text is in `root/file` exactly once and the old text is gone from it, apart from where the old text lies inside the new; `--force` records it anyway. Then makes the new text the current `text`, sets `applied` and records the sha and time |
+| `tg copy applied <ID> --sha SHA [--force]` | Record an approved entry as applied. Refuses, and names what it found, unless the new text is in `root/file` exactly once and the old text is gone from it, apart from matches contained in a match of the new text (so `Save` → `Save changes` passes, while `Save your changes` → `Save` does not until the old wording is gone); `--force` records it anyway. Then makes the new text the current `text`, sets `applied` and records the sha and time |
 | `tg copy rm <ID>` | Remove an entry |
 
 Kinds: `button`, `label`, `heading`, `body`, `error`, `toast`, `empty`, `notification`, `email`, `tooltip`, `other`. Audiences: `customer`, `staff`. Statuses: `draft`, `proposed`, `approved`, `kept`, `applied`.

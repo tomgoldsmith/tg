@@ -196,6 +196,9 @@ pub enum CopyCommand {
         by: String,
         #[arg(long, value_name = "N")]
         proposal: Option<u32>,
+        /// Approve it even though its placeholders differ from the current text's
+        #[arg(long)]
+        force: bool,
     },
 
     /// Keep the current wording

@@ -200,7 +200,12 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
                 format!("proposal {n} on {id}"),
             ))
         }
-        CopyCommand::Approve { id, by, proposal } => {
+        CopyCommand::Approve {
+            id,
+            by,
+            proposal,
+            force,
+        } => {
             let entry = update_entry(store, name, &id, |entry| {
                 if entry.status == Status::Applied {
                     bail!("{id} is applied: add a new entry to change it again");
@@ -209,8 +214,15 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
                     bail!("{id} has no proposals: propose wording first, or keep the current text");
                 };
                 let n = proposal.unwrap_or(latest.n);
-                if entry.proposal(n).is_none() {
+                let Some(chosen) = entry.proposal(n) else {
                     bail!("{id} has no proposal {n}: it has 1 to {}", latest.n);
+                };
+                if let Some(d) = placeholder::diff(&entry.text, &chosen.text)
+                    && !force
+                {
+                    bail!(
+                        "proposal {n}'s placeholders differ from the current text's: {d}. Propose again with the same placeholders, or pass --force to approve it anyway"
+                    );
                 }
                 entry.status = Status::Approved;
                 clear_decision(entry);

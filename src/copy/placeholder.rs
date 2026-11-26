@@ -106,8 +106,9 @@ pub struct Match {
 }
 
 impl Match {
-    pub fn overlaps(&self, other: &Match) -> bool {
-        self.start < other.end && other.start < self.end
+    /// Whether `other` lies wholly inside this match.
+    pub fn contains(&self, other: &Match) -> bool {
+        self.start <= other.start && other.end <= self.end
     }
 }
 
