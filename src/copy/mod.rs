@@ -2,8 +2,7 @@ pub(crate) mod check;
 pub mod model;
 mod placeholder;
 pub(crate) mod render;
-
-use std::path::Path;
+mod root;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
@@ -25,7 +24,7 @@ fn selected_book(book: Option<String>) -> Result<String> {
     Ok(name)
 }
 
-/// The root as stored: absolute, joined to the current directory with symlinks left as given.
+/// The root as stored: canonical, so `..` and symlinks are resolved.
 fn absolute_root(root: Option<String>) -> Result<String> {
     let given = root.unwrap_or_else(|| ".".to_owned());
     let absolute = std::path::absolute(&given)
@@ -33,6 +32,9 @@ fn absolute_root(root: Option<String>) -> Result<String> {
     if !absolute.is_dir() {
         bail!("the root {} is not a directory", absolute.display());
     }
+    let absolute = absolute
+        .canonicalize()
+        .with_context(|| format!("cannot resolve the root path {}", absolute.display()))?;
     match absolute.into_os_string().into_string() {
         Ok(absolute) => Ok(absolute),
         Err(absolute) => bail!("the root path {} is not UTF-8", absolute.display()),
@@ -200,7 +202,12 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
                 format!("proposal {n} on {id}"),
             ))
         }
-        CopyCommand::Approve { id, by, proposal } => {
+        CopyCommand::Approve {
+            id,
+            by,
+            proposal,
+            force,
+        } => {
             let entry = update_entry(store, name, &id, |entry| {
                 if entry.status == Status::Applied {
                     bail!("{id} is applied: add a new entry to change it again");
@@ -209,8 +216,15 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
                     bail!("{id} has no proposals: propose wording first, or keep the current text");
                 };
                 let n = proposal.unwrap_or(latest.n);
-                if entry.proposal(n).is_none() {
+                let Some(chosen) = entry.proposal(n) else {
                     bail!("{id} has no proposal {n}: it has 1 to {}", latest.n);
+                };
+                if let Some(d) = placeholder::diff(&entry.text, &chosen.text)
+                    && !force
+                {
+                    bail!(
+                        "proposal {n}'s placeholders differ from the current text's: {d}. Propose again with the same placeholders, or pass --force to approve it anyway"
+                    );
                 }
                 entry.status = Status::Approved;
                 clear_decision(entry);
@@ -269,8 +283,9 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
             })?;
             Ok(Output::new(to_json(&entry), format!("noted on {id}")))
         }
-        CopyCommand::Check { ids } => {
+        CopyCommand::Check { ids, root } => {
             let book = store.read(name)?;
+            let root = root::files_root(&book.root, root)?;
             let entries: Vec<&Entry> = if ids.is_empty() {
                 book.entries
                     .iter()
@@ -279,35 +294,37 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
             } else {
                 ids.iter().map(|id| book.entry(id)).collect::<Result<_>>()?
             };
-            let root = Path::new(&book.root);
             let checked: Vec<(&Entry, check::Check)> = entries
                 .into_iter()
-                .map(|e| (e, check::check(root, &e.file, &e.text)))
+                .map(|e| (e, check::check(&root, &e.file, &e.text)))
                 .collect();
+            let shown_root = root.display().to_string();
             let json: Vec<Value> = checked
                 .iter()
                 .map(|(e, c)| {
-                    json!({ "id": e.id, "file": e.file, "text": e.text, "check": to_json(c) })
+                    json!({ "id": e.id, "file": e.file, "text": e.text, "root": shown_root, "check": to_json(c) })
                 })
                 .collect();
             let human = if checked.is_empty() {
                 "no entries to check".to_owned()
             } else {
-                render::check_table(&checked)
+                format!("root {shown_root}\n{}", render::check_table(&checked))
             };
             Ok(Output::new(json!(json), human))
         }
-        CopyCommand::Pending => {
+        CopyCommand::Pending { root } => {
             let book = store.read(name)?;
-            let root = Path::new(&book.root);
+            let root = root::files_root(&book.root, root)?;
+            let shown_root = root.display().to_string();
             let mut json = Vec::new();
             let mut items = Vec::new();
             for entry in book.entries.iter().filter(|e| e.status == Status::Approved) {
                 let new_text = approved_text(entry)?;
-                let check = check::check(root, &entry.file, &entry.text);
+                let check = check::check(&root, &entry.file, &entry.text);
                 json.push(json!({
                     "id": entry.id,
                     "file": entry.file,
+                    "root": shown_root,
                     "kind": entry.kind,
                     "audience": entry.audience,
                     "task": entry.task,
@@ -320,13 +337,19 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
             let human = if items.is_empty() {
                 "no approved entries".to_owned()
             } else {
-                render::pending(&items)
+                format!("root {shown_root}\n\n{}", render::pending(&items))
             };
             Ok(Output::new(json!(json), human))
         }
-        CopyCommand::Applied { id, sha, force } => {
+        CopyCommand::Applied {
+            id,
+            sha,
+            force,
+            root,
+        } => {
+            let root = root::files_root(&store.read(name)?.root, root)?;
+            let shown_root = root.display().to_string();
             let entry = store.update(name, |book| {
-                let root = Path::new(&book.root).to_path_buf();
                 let entry = book.entry_mut(&id)?;
                 if entry.status != Status::Approved {
                     bail!(
@@ -338,7 +361,7 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
                 let problems = check::applied_problems(&root, &entry.file, &entry.text, &new_text);
                 if !problems.is_empty() && !force {
                     bail!(
-                        "cannot mark {id} applied: {}. Change the code first, point --file at the right file with `tg copy set {id} --file`, or pass --force",
+                        "cannot mark {id} applied from root {shown_root}: {}. Change the code first, point --file at the right file with `tg copy set {id} --file`, run it from the worktree that holds the change or pass --root, or pass --force",
                         problems.join("; ")
                     );
                 }
@@ -349,10 +372,12 @@ fn run_on_book(store: &BookStore, name: &str, command: CopyCommand) -> Result<Ou
                 entry.touch();
                 Ok(entry.clone())
             })?;
+            let mut json = to_json(&entry);
+            json["root"] = json!(shown_root);
             Ok(Output::new(
-                to_json(&entry),
+                json,
                 format!(
-                    "{id} applied in {}",
+                    "{id} applied in {} (root {shown_root})",
                     entry.applied_sha.as_deref().unwrap_or("")
                 ),
             ))

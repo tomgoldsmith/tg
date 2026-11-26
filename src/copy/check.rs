@@ -3,7 +3,7 @@ use std::process::Command;
 
 use serde::Serialize;
 
-use super::placeholder::{Match, find_all, longest_fragment};
+use super::placeholder::{Match, Matcher, longest_fragment};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -32,14 +32,34 @@ pub struct Check {
     pub error: Option<String>,
 }
 
-/// The matches of `text` in `root/file`, or why the file could not be read.
-pub fn find_in_file(root: &Path, file: &str, text: &str) -> Result<Vec<Match>, String> {
-    let bytes = std::fs::read(root.join(file)).map_err(|e| format!("cannot read {file}: {e}"))?;
-    Ok(find_all(&String::from_utf8_lossy(&bytes), text))
+/// `root/file` as text, with CRLF line endings read as LF. Refuses a file that a symlink takes
+/// outside `root`.
+fn read_file(root: &Path, file: &str) -> Result<String, String> {
+    let cannot = |e: std::io::Error| format!("cannot read {file}: {e}");
+    let path = root.join(file).canonicalize().map_err(cannot)?;
+    let inside = root.canonicalize().map_err(cannot)?;
+    if !path.starts_with(&inside) {
+        return Err(format!(
+            "cannot read {file}: a symlink takes it outside the root {}",
+            root.display()
+        ));
+    }
+    let bytes = std::fs::read(&path).map_err(cannot)?;
+    Ok(String::from_utf8_lossy(&bytes).replace("\r\n", "\n"))
+}
+
+/// The matches of `matcher` in `root/file`, or why the file could not be read.
+fn find_in_file(root: &Path, file: &str, matcher: &Matcher) -> Result<Vec<Match>, String> {
+    Ok(matcher.find_all(&read_file(root, file)?))
 }
 
 pub fn check(root: &Path, file: &str, text: &str) -> Check {
-    let (matches, mut errors) = match find_in_file(root, file, text) {
+    let matcher = Matcher::new(text);
+    let (matches, mut errors) = match matcher
+        .as_ref()
+        .map_err(String::clone)
+        .and_then(|m| find_in_file(root, file, m))
+    {
         Ok(matches) => (matches, Vec::new()),
         Err(e) => (Vec::new(), vec![e]),
     };
@@ -48,8 +68,8 @@ pub fn check(root: &Path, file: &str, text: &str) -> Check {
         1 => Outcome::Found,
         _ => Outcome::Multiple,
     };
-    let candidates = if result == Outcome::Missing {
-        match search_repo(root, text) {
+    let candidates = if let (Outcome::Missing, Ok(matcher)) = (result, &matcher) {
+        match search_repo(root, text, matcher) {
             Ok(candidates) => Some(candidates),
             Err(e) => {
                 errors.push(format!("no repo search: {e}"));
@@ -70,14 +90,29 @@ pub fn check(root: &Path, file: &str, text: &str) -> Check {
 
 /// Every match of `text` in the files under `root` that git knows or would track: `git grep`
 /// narrows the files with the longest literal fragment, and the full match confirms each one.
-fn search_repo(root: &Path, text: &str) -> Result<Vec<Candidate>, String> {
+/// `grep.fullName=false` keeps the listed paths relative to `root` when it is below the
+/// repo's top level, whatever the user's config says.
+fn search_repo(root: &Path, text: &str, matcher: &Matcher) -> Result<Vec<Candidate>, String> {
     let Some(fragment) = longest_fragment(text) else {
         return Err("the text has no wording outside its placeholders to search for".to_owned());
     };
     let out = Command::new("git")
         .arg("-C")
         .arg(root)
-        .args(["grep", "-l", "-z", "-F", "-I", "--untracked", "-e"])
+        .args([
+            "-c",
+            "grep.fullName=false",
+            "-c",
+            "grep.fallbackToNoIndex=false",
+            "grep",
+            "--no-color",
+            "-l",
+            "-z",
+            "-F",
+            "-I",
+            "--untracked",
+            "-e",
+        ])
         .arg(&fragment)
         .output()
         .map_err(|e| format!("cannot run git: {e}"))?;
@@ -95,7 +130,7 @@ fn search_repo(root: &Path, text: &str) -> Result<Vec<Candidate>, String> {
         .split('\0')
         .filter(|f| !f.is_empty())
     {
-        if let Ok(matches) = find_in_file(root, file, text) {
+        if let Ok(matches) = find_in_file(root, file, matcher) {
             candidates.extend(matches.into_iter().map(|m| Candidate {
                 file: file.to_owned(),
                 line: m.line,
@@ -116,12 +151,18 @@ pub fn lines_phrase(lines: &[usize]) -> String {
 }
 
 /// Why `new_text` cannot be recorded as applied to `root/file`: it must be there exactly once,
-/// and `old_text` must be gone apart from where it lies inside the new text. Empty when it can.
+/// and `old_text` must be gone, apart from matches contained in a match of the new text. Empty
+/// when it can.
 pub fn applied_problems(root: &Path, file: &str, old_text: &str, new_text: &str) -> Vec<String> {
-    let new = match find_in_file(root, file, new_text) {
-        Ok(matches) => matches,
+    let contents = match read_file(root, file) {
+        Ok(contents) => contents,
         Err(e) => return vec![e],
     };
+    let (old_matcher, new_matcher) = match (Matcher::new(old_text), Matcher::new(new_text)) {
+        (Ok(old), Ok(new)) => (old, new),
+        (Err(e), _) | (_, Err(e)) => return vec![e],
+    };
+    let new = new_matcher.find_all(&contents);
     let mut problems = Vec::new();
     match new.len() {
         0 => problems.push(format!("the new text is not in {file}")),
@@ -132,10 +173,10 @@ pub fn applied_problems(root: &Path, file: &str, old_text: &str, new_text: &str)
         )),
     }
     if old_text != new_text {
-        let old: Vec<usize> = find_in_file(root, file, old_text)
-            .unwrap_or_default()
+        let old: Vec<usize> = old_matcher
+            .find_all(&contents)
             .iter()
-            .filter(|m| !new.iter().any(|n| n.overlaps(m)))
+            .filter(|m| !new.iter().any(|n| n.contains(m)))
             .map(|m| m.line)
             .collect();
         if !old.is_empty() {
