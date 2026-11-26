@@ -154,7 +154,7 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         let keys = match app.tab {
             Tab::Tasks => {
-                " q quit · ? help · Tab next tab · j/k move · f state · r ready only · / filter · s sort"
+                " q quit · ? help · Tab next tab · j/k move · f state · r ready only · / filter · Esc clear filters · s sort"
             }
             Tab::Chart => {
                 " q quit · ? help · Tab next tab · h/j/k/l move · Enter show in Tasks · d hide done and dropped"
@@ -174,11 +174,17 @@ const HELP: [(&str, &str); 14] = [
     ("h / l, ← / →", "chart: move along a row"),
     ("Home / End", "first / last"),
     ("Tab", "next tab: tasks, chart, decisions"),
-    ("f", "step the state filter: all, then each state"),
+    (
+        "f",
+        "state filter: all, in_progress, review, blocked, todo, done, dropped",
+    ),
     ("r", "show only ready tasks"),
     ("/", "filter on ID and title; Enter keeps it, Esc clears it"),
-    ("Esc", "clear the text filter"),
-    ("s", "sort by dependencies or by state"),
+    ("Esc", "clear every filter: text, state and ready only"),
+    (
+        "s",
+        "sort by dependencies, or by state in the order f steps through",
+    ),
     ("Enter", "chart: show the selected task in the Tasks tab"),
     ("d", "chart: hide done and dropped tasks"),
     ("?", "this help; any key but q closes it"),
@@ -197,7 +203,7 @@ fn draw_help(frame: &mut Frame) {
         })
         .collect();
     let area = frame.area();
-    let width = 76.min(area.width);
+    let width = 86.min(area.width);
     let height = (HELP.len() as u16 + 2).min(area.height);
     let popup = Rect {
         x: area.x + (area.width - width) / 2,
@@ -212,11 +218,22 @@ fn draw_help(frame: &mut Frame) {
     );
 }
 
+/// The first line of a multi-line text, with `…` when more lines follow.
+fn first_line(text: &str) -> String {
+    let mut lines = text.lines();
+    let first = lines.next().unwrap_or_default();
+    if lines.next().is_some() {
+        format!("{first} …")
+    } else {
+        first.to_owned()
+    }
+}
+
 fn decision_item(decision: &Decision) -> ListItem<'_> {
     let line = Line::from(vec![
         Span::from(format!("{:<4} ", decision.id)),
         Span::from(format!("{:<12} ", decision.status.as_str())),
-        Span::from(decision.text.as_str()),
+        Span::from(first_line(&decision.text)),
     ]);
     match decision.status {
         DecisionStatus::LiveDefault => ListItem::new(line.fg(Color::Yellow).bold()),
@@ -248,7 +265,7 @@ fn draw_decision_detail(frame: &mut Frame, area: Rect, app: &App) {
         DecisionStatus::LiveDefault => Span::from("live-default").fg(Color::Yellow).bold(),
         DecisionStatus::Ruled => Span::from("ruled"),
     };
-    let lines = vec![
+    let mut lines = vec![
         Line::from(decision.id.as_str().bold()),
         Line::default(),
         field("status", vec![status]),
@@ -258,8 +275,8 @@ fn draw_decision_detail(frame: &mut Frame, area: Rect, app: &App) {
         field("ruled at", text_or_dash(decision.ruled_at.as_deref())),
         field("tasks", task_refs(app.graph(), &decision.tasks)),
         Line::default(),
-        Line::from(decision.text.as_str()),
     ];
+    lines.extend(Text::from(decision.text.as_str()).lines);
     frame.render_widget(
         Paragraph::new(Text::from(lines))
             .block(block)
@@ -382,8 +399,11 @@ fn draw_task_detail(frame: &mut Frame, area: Rect, app: &App) {
             if let Some(by) = &note.by {
                 spans.push(Span::from(format!(" {by}")).fg(Color::Cyan));
             }
-            spans.push(Span::from(format!(": {}", note.text)));
+            let mut text = Text::from(note.text.as_str()).lines.into_iter();
+            spans.push(Span::from(": "));
+            spans.extend(text.next().map(|l| l.spans).unwrap_or_default());
             lines.push(Line::from(spans));
+            lines.extend(text);
         }
     }
     frame.render_widget(

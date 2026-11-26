@@ -130,9 +130,10 @@ The Chart tab stacks tasks top to bottom in dependency layers: a task sits one r
 | `j` / `k`, `↓` / `↑`, `Home` / `End` | Move; in the chart, to the nearest box a row down or up |
 | `h` / `l`, `←` / `→` | Chart: move along a row |
 | `Tab` | Next tab: Tasks, Chart, Decisions |
-| `f` | Step the state filter: all, then each state |
+| `f` | Step the state filter: all, in_progress, review, blocked, todo, done, dropped |
 | `r` | Show only ready tasks |
 | `/` | Filter on ID and title; `Enter` keeps it, `Esc` clears it |
+| `Esc` | Clear every filter: text, state and ready only |
 | `s` | Sort by dependencies, or by state: in_progress, review, blocked, todo, done, dropped |
 | `Enter` | Chart: show the selected task in the Tasks tab |
 | `d` | Chart: hide done and dropped tasks; their dependents move up |

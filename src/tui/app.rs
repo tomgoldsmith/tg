@@ -42,27 +42,22 @@ pub enum Sort {
     State,
 }
 
-/// Where `s` puts each state, active work first.
-fn state_rank(state: State) -> u8 {
-    match state {
-        State::InProgress => 0,
-        State::Review => 1,
-        State::Blocked => 2,
-        State::Todo => 3,
-        State::Done => 4,
-        State::Dropped => 5,
-    }
-}
-
-/// The states `f` steps through, after "all".
-const FILTER_CYCLE: [State; 6] = [
-    State::Todo,
+/// Active work first: the order `s` sorts by and `f` steps through after "all".
+pub const STATE_ORDER: [State; 6] = [
     State::InProgress,
     State::Review,
     State::Blocked,
+    State::Todo,
     State::Done,
     State::Dropped,
 ];
+
+fn state_rank(state: State) -> usize {
+    STATE_ORDER
+        .iter()
+        .position(|s| *s == state)
+        .expect("every state is in STATE_ORDER")
+}
 
 /// Everything the viewer shows, apart from the terminal itself.
 pub struct App {
@@ -112,7 +107,18 @@ impl App {
             chart_scroll: Cell::new(0),
         };
         app.set_graph(graph);
+        app.sync_selections();
         app
+    }
+
+    /// Points the stored selections at the tasks actually shown, so neither holds an ID that
+    /// is filtered out or gone.
+    fn sync_selections(&mut self) {
+        match self.selected_index() {
+            Some(row) => self.select_row(row),
+            None => self.selected = None,
+        }
+        self.chart_selected = self.chart_selected_id();
     }
 
     fn set_graph(&mut self, graph: Graph) {
@@ -121,10 +127,12 @@ impl App {
         self.graph = graph;
     }
 
-    /// Swaps in a re-read graph. The selection stays on the same task ID; when that task is
-    /// gone, it stays on the same row.
+    /// Swaps in a re-read graph. Each selection stays on its task while that task is shown;
+    /// when it is gone, the list selection moves to whatever task is now on the same row, and
+    /// the chart selection to the first box.
     pub fn reloaded(&mut self, graph: Graph, clock: String) {
         self.set_graph(graph);
+        self.sync_selections();
         self.loaded = format!("reloaded {clock}");
         self.error = None;
     }
@@ -279,11 +287,8 @@ impl App {
 
     fn cycle_state_filter(&mut self) {
         self.state_filter = match self.state_filter {
-            None => Some(FILTER_CYCLE[0]),
-            Some(state) => {
-                let at = FILTER_CYCLE.iter().position(|s| *s == state).unwrap_or(0);
-                FILTER_CYCLE.get(at + 1).copied()
-            }
+            None => Some(STATE_ORDER[0]),
+            Some(state) => STATE_ORDER.get(state_rank(state) + 1).copied(),
         };
     }
 
@@ -331,19 +336,21 @@ impl App {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             return true;
         }
-        if self.typing_filter {
-            self.on_filter_key(key.code);
-            return false;
-        }
-        if self.show_help {
+        let quit = if self.typing_filter {
+            self.on_filter_key(key);
+            false
+        } else if self.show_help {
             self.show_help = false;
-            return key.code == KeyCode::Char('q');
-        }
-        match self.tab {
-            Tab::Tasks => self.on_tasks_key(key.code),
-            Tab::Chart => self.on_chart_key(key.code),
-            Tab::Decisions => self.on_decisions_key(key.code),
-        }
+            key.code == KeyCode::Char('q')
+        } else {
+            match self.tab {
+                Tab::Tasks => self.on_tasks_key(key.code),
+                Tab::Chart => self.on_chart_key(key.code),
+                Tab::Decisions => self.on_decisions_key(key.code),
+            }
+        };
+        self.sync_selections();
+        quit
     }
 
     /// Keys every tab shares; returns `Some(quit)` when the key was one of them.
@@ -376,7 +383,11 @@ impl App {
                 };
             }
             KeyCode::Char('/') => self.typing_filter = true,
-            KeyCode::Esc => self.text_filter.clear(),
+            KeyCode::Esc => {
+                self.text_filter.clear();
+                self.state_filter = None;
+                self.ready_only = false;
+            }
             _ => {}
         }
         false
@@ -414,8 +425,12 @@ impl App {
         false
     }
 
-    fn on_filter_key(&mut self, code: KeyCode) {
-        match code {
+    fn on_filter_key(&mut self, key: KeyEvent) {
+        let chord = key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        match key.code {
+            KeyCode::Char(_) if chord => {}
             KeyCode::Esc => {
                 self.text_filter.clear();
                 self.typing_filter = false;

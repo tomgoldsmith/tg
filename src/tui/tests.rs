@@ -3,11 +3,12 @@ use std::collections::BTreeSet;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
 use crate::model::{Decision, DecisionStatus, Graph, Note, State, Task};
 use crate::store::Store;
-use crate::tui::app::{App, Tab};
+use crate::tui::app::{App, STATE_ORDER, Tab};
 use crate::tui::chart;
 use crate::tui::source::Source;
 use crate::tui::ui;
@@ -215,30 +216,61 @@ fn s_sorts_active_work_first_and_back_again() {
 }
 
 #[test]
-fn filters_narrow_the_list_and_esc_clears_the_text() {
+fn f_steps_through_states_in_sort_order_and_esc_clears_every_filter() {
     let mut app = App::new(diamond(), "t".into());
+    let mut seen = Vec::new();
+    for _ in 0..7 {
+        press(&mut app, &[KeyCode::Char('f')]);
+        seen.push(app.state_filter);
+    }
+    let mut expected: Vec<Option<State>> = STATE_ORDER.iter().copied().map(Some).collect();
+    expected.push(None);
+    assert_eq!(seen, expected);
+
     press(&mut app, &[KeyCode::Char('f')]);
+    assert_eq!(list_ids(&app), ["cms"], "in_progress only");
+    press(
+        &mut app,
+        &[KeyCode::Char('f'), KeyCode::Char('f'), KeyCode::Char('f')],
+    );
     assert_eq!(list_ids(&app), ["api", "e2e"], "todo only");
     press(&mut app, &[KeyCode::Char('r')]);
     assert_eq!(list_ids(&app), ["api"], "todo and ready");
-    press(&mut app, &[KeyCode::Char('r')]);
-    for _ in 0..6 {
-        press(&mut app, &[KeyCode::Char('f')]);
-    }
-    assert_eq!(app.state_filter, None, "f wraps round to all");
-
     press(
         &mut app,
-        &[
-            KeyCode::Char('/'),
-            KeyCode::Char('E'),
-            KeyCode::Char('n'),
-            KeyCode::Char('d'),
-        ],
+        &[KeyCode::Char('/'), KeyCode::Char('x'), KeyCode::Enter],
     );
-    assert_eq!(list_ids(&app), ["api", "e2e"], "case-blind match on titles");
+    assert_eq!(list_ids(&app), Vec::<String>::new());
+
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(app.state_filter, None);
+    assert!(!app.ready_only);
+    assert_eq!(app.text_filter, "");
+    assert_eq!(list_ids(&app), ["migrate", "api", "cms", "e2e"]);
+}
+
+#[test]
+fn the_text_filter_matches_ids_and_titles_and_ignores_chords() {
+    let mut app = App::new(diamond(), "t".into());
+    let typed = |text: &str| text.chars().map(KeyCode::Char).collect::<Vec<_>>();
+    press(&mut app, &[KeyCode::Char('/')]);
+    press(&mut app, &typed("e2e"));
+    assert_eq!(list_ids(&app), ["e2e"], "by ID");
+    app.on_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+    app.on_key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::ALT));
+    assert_eq!(app.text_filter, "e2e");
+    press(
+        &mut app,
+        &[KeyCode::Backspace, KeyCode::Backspace, KeyCode::Backspace],
+    );
+    press(&mut app, &typed("End"));
+    assert_eq!(list_ids(&app), ["api", "e2e"], "by title, ignoring case");
     press(&mut app, &[KeyCode::Char('q')]);
-    assert!(app.text_filter.ends_with('q'), "q is text while typing");
+    assert_eq!(app.text_filter, "Endq", "q is text while typing");
+
+    press(&mut app, &[KeyCode::Backspace, KeyCode::Enter]);
+    assert!(!app.typing_filter);
+    assert_eq!(list_ids(&app), ["api", "e2e"], "Enter keeps the filter");
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!(list_ids(&app), ["migrate", "api", "cms", "e2e"]);
 }
@@ -405,6 +437,102 @@ fn chart_keys_move_by_row_and_enter_shows_the_task_in_the_tasks_tab() {
 
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(app.tab, Tab::Tasks);
-    assert_eq!(app.state_filter, None, "the in_progress filter hid e2e");
+    assert_eq!(app.state_filter, None, "the review filter hid e2e");
     assert_eq!(app.selected_task().unwrap().id, "e2e");
+}
+
+#[test]
+fn the_selection_follows_its_task_through_a_reload_without_an_explicit_select() {
+    let mut app = App::new(diamond(), "t".into());
+    assert_eq!(app.selected_task().unwrap().id, "migrate");
+    assert_eq!(app.chart_selected_id().as_deref(), Some("migrate"));
+
+    let mut graph = diamond();
+    graph
+        .tasks
+        .push(task("aaa", "Comes first", State::Todo, &[]));
+    app.reloaded(graph, "t".into());
+
+    assert_eq!(app.selected_task().unwrap().id, "migrate");
+    assert_eq!(app.selected_index(), Some(1));
+    assert_eq!(app.chart_selected_id().as_deref(), Some("migrate"));
+    let detail = detail_pane(&screen(&app));
+    assert!(detail.iter().any(|l| l.contains("Change the schema")));
+}
+
+#[test]
+fn panes_sit_side_by_side_from_100_columns_and_stack_below() {
+    let [list, detail] = ui::split_body(Rect::new(0, 0, 100, 20));
+    assert_eq!(list.y, detail.y);
+    assert!(list.x < detail.x);
+    let [list, detail] = ui::split_body(Rect::new(0, 0, 99, 20));
+    assert_eq!(list.x, detail.x);
+    assert!(list.y < detail.y);
+}
+
+#[test]
+fn drawing_an_empty_graph_in_a_tiny_terminal_does_not_panic() {
+    for (width, height) in [(1, 1), (20, 5)] {
+        for tabs in 0..3 {
+            let mut app = App::new(Graph::new("e"), "t".into());
+            for _ in 0..tabs {
+                press(&mut app, &[KeyCode::Tab]);
+            }
+            for help in [false, true] {
+                app.show_help = help;
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                terminal.draw(|frame| ui::draw(frame, &app)).unwrap();
+            }
+        }
+    }
+    let mut app = App::new(diamond(), "t".into());
+    press(&mut app, &[KeyCode::Tab]);
+    let mut terminal = Terminal::new(TestBackend::new(20, 5)).unwrap();
+    terminal.draw(|frame| ui::draw(frame, &app)).unwrap();
+}
+
+#[test]
+fn multi_line_notes_and_decisions_get_a_row_per_line() {
+    let mut graph = diamond();
+    graph.tasks[3].notes = vec![Note {
+        at: "2026-11-26T10:00:00Z".into(),
+        by: None,
+        text: "first line\nsecond line".into(),
+    }];
+    graph.decisions = vec![Decision {
+        id: "D1".into(),
+        at: "2026-11-26T10:00:00Z".into(),
+        by: "em".into(),
+        text: "decided this\nbecause of that".into(),
+        status: DecisionStatus::Ruled,
+        tasks: Vec::new(),
+        ruled_at: None,
+        ruled_by: None,
+    }];
+    let mut app = App::new(graph, "t".into());
+    let detail = detail_pane(&screen(&app));
+    let row = |pane: &[String], text: &str| pane.iter().position(|l| l.contains(text));
+    let first = row(&detail, "first line").expect("first line shown");
+    assert_eq!(row(&detail, "second line"), Some(first + 1));
+
+    press(&mut app, &[KeyCode::BackTab]);
+    let screen = screen(&app);
+    let detail = detail_pane(&screen);
+    let first = row(&detail, "decided this").expect("decision shown");
+    assert_eq!(row(&detail, "because of that"), Some(first + 1));
+    let list = list_pane(&screen);
+    assert!(row(&list, "decided this").is_some());
+    assert!(
+        row(&list, "because of that").is_none(),
+        "the list shows the first line"
+    );
+}
+
+#[test]
+fn the_chart_lays_out_a_graph_with_a_cycle() {
+    let graph = graph_of(&[("a", &["p"]), ("p", &["q"]), ("q", &["p"])]);
+    let laid = chart::lay_out(&graph, false, 118);
+    let mut ids: Vec<&str> = laid.slots.iter().map(|s| s.id.as_str()).collect();
+    ids.sort();
+    assert_eq!(ids, ["a", "p", "q"]);
 }
