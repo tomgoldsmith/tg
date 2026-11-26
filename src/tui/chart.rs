@@ -22,7 +22,8 @@ fn shown(graph: &Graph, hide_finished: bool) -> BTreeSet<&str> {
 }
 
 /// Each shown task's layer: the length of the longest path of shown deps above it, so a task
-/// always sits below everything it depends on. Hidden deps do not count.
+/// sits below everything it depends on. Hidden deps do not count. With a cycle in a
+/// hand-edited file, a task on or below the cycle may not sit below every dep.
 pub fn layers(graph: &Graph, hide_finished: bool) -> BTreeMap<String, usize> {
     let shown = shown(graph, hide_finished);
     let mut layers: BTreeMap<String, usize> = BTreeMap::new();
@@ -79,7 +80,8 @@ pub fn rows(graph: &Graph, hide_finished: bool) -> Vec<Vec<String>> {
             .iter()
             .map(|id| (barycentre(id), id.clone()))
             .collect();
-        keyed.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        // Rows start in ID order, and the stable sort keeps ties that way.
+        keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
         rows[k] = keyed.into_iter().map(|(_, id)| id).collect();
     }
     rows
@@ -221,7 +223,7 @@ pub fn lay_out(graph: &Graph, hide_finished: bool, width: u16) -> Chart {
 
 /// Routes edges from the last line of boxes placed so far to the boxes in `targets`, which
 /// start below a gap at `top`, and returns the gap's height. Each dep gets its own track, so
-/// two edges only share a cell where they meet at the same box.
+/// two deps' lines never run along the same row; they cross, or join at a box.
 fn route_gap(graph: &Graph, chart: &mut Chart, targets: &[String], top: u16) -> u16 {
     let Some(above) = chart.lines.last() else {
         return 1;

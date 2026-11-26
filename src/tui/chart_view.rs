@@ -4,7 +4,7 @@ use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
 use crate::model::Graph;
@@ -17,28 +17,34 @@ const DOWN: u8 = 2;
 const LEFT: u8 = 4;
 const RIGHT: u8 = 8;
 
-/// One cell of edge drawing: the directions each edge group leaves it in, and whether any
-/// edge through it is on the selected chain.
+/// One cell of edge drawing: per edge group (a dep and its lines down), the directions the
+/// group leaves the cell in and whether any of its edges there is on the selected chain.
 #[derive(Default)]
 struct EdgeCell {
-    by_group: BTreeMap<String, u8>,
-    hot: bool,
+    by_group: BTreeMap<String, (u8, bool)>,
 }
 
 impl EdgeCell {
-    fn glyph(&self) -> char {
-        let all = self.by_group.values().fold(0, |a, b| a | b);
+    /// The glyph, and whether to draw it bright. Where unrelated lines cross, the vertical one
+    /// is drawn unbroken, so it alone decides the brightness.
+    fn glyph(&self) -> (char, bool) {
+        let all = self.by_group.values().fold(0, |a, (b, _)| a | b);
         let vertical = UP | DOWN;
         let horizontal = LEFT | RIGHT;
         let crossing = all == vertical | horizontal
             && self
                 .by_group
                 .values()
-                .all(|b| b & vertical == 0 || b & horizontal == 0);
+                .all(|(b, _)| b & vertical == 0 || b & horizontal == 0);
         if crossing {
-            return '│';
+            let hot = self
+                .by_group
+                .values()
+                .any(|(b, hot)| *hot && b & vertical != 0);
+            return ('│', hot);
         }
-        match (
+        let hot = self.by_group.values().any(|(_, hot)| *hot);
+        let glyph = match (
             all & UP != 0,
             all & DOWN != 0,
             all & LEFT != 0,
@@ -55,7 +61,8 @@ impl EdgeCell {
             (true, false, true, false) => '┘',
             (_, _, false, false) => '│',
             _ => '─',
-        }
+        };
+        (glyph, hot)
     }
 }
 
@@ -66,9 +73,14 @@ fn add(
     bits: u8,
     hot: bool,
 ) {
-    let cell = cells.entry(at).or_default();
-    *cell.by_group.entry(group.to_owned()).or_default() |= bits;
-    cell.hot |= hot;
+    let entry = cells
+        .entry(at)
+        .or_default()
+        .by_group
+        .entry(group.to_owned())
+        .or_default();
+    entry.0 |= bits;
+    entry.1 |= hot;
 }
 
 fn route(cells: &mut BTreeMap<(u16, u16), EdgeCell>, edge: &Edge, hot: bool) {
@@ -89,13 +101,53 @@ fn route(cells: &mut BTreeMap<(u16, u16), EdgeCell>, edge: &Edge, hot: bool) {
     }
 }
 
-fn cut(text: &str, width: usize) -> String {
-    if text.chars().count() <= width {
+fn display_width(text: &str) -> usize {
+    Span::raw(text).width()
+}
+
+/// `text` cut to `width` display columns, ending in `…` when anything was cut. Wide
+/// characters count as two columns and are never split.
+pub fn cut(text: &str, width: usize) -> String {
+    if display_width(text) <= width {
         return text.to_owned();
     }
-    let mut out: String = text.chars().take(width.saturating_sub(1)).collect();
+    let room = width.saturating_sub(1);
+    let span = Span::raw(text);
+    let mut out = String::new();
+    let mut used = 0;
+    for grapheme in span.styled_graphemes(Style::new()) {
+        let w = display_width(grapheme.symbol);
+        if used + w > room {
+            break;
+        }
+        out.push_str(grapheme.symbol);
+        used += w;
+    }
     out.push('…');
     out
+}
+
+/// `↑` and as many deps as fit in `width` columns, then `+N` for the rest.
+pub fn up_line(deps: &[String], width: usize) -> String {
+    for shown in (1..=deps.len()).rev() {
+        let mut text = format!("↑ {}", deps[..shown].join(", "));
+        if shown < deps.len() {
+            text.push_str(&format!(" +{}", deps.len() - shown));
+        }
+        if display_width(&text) <= width {
+            return text;
+        }
+    }
+    let rest = if deps.len() > 1 {
+        format!(" +{}", deps.len() - 1)
+    } else {
+        String::new()
+    };
+    let first = cut(
+        &format!("↑ {}", deps.first().map_or("", String::as_str)),
+        width.saturating_sub(display_width(&rest)),
+    );
+    format!("{first}{rest}")
 }
 
 struct Look {
@@ -161,11 +213,10 @@ fn draw_box(canvas: &mut Buffer, app: &App, chart: &Chart, slot: usize, look: &L
         look.style(Style::new()),
     );
     if let Some(deps) = chart.undrawn.get(&task.id) {
-        let text = format!("↑ {}", deps.join(", "));
         canvas.set_string(
             x + 1,
             y + 3,
-            cut(&text, inner),
+            up_line(deps, inner),
             look.style(Style::new().fg(Color::DarkGray)),
         );
     }
@@ -190,7 +241,8 @@ fn paint(app: &App, chart: &Chart, selected: usize, width: u16) -> Buffer {
         }
     };
     for ((x, y), cell) in &cells {
-        canvas.set_string(*x, *y, cell.glyph().to_string(), edge_style(cell.hot));
+        let (glyph, hot) = cell.glyph();
+        canvas.set_string(*x, *y, glyph.to_string(), edge_style(hot));
     }
     for ((x, y), hot) in &arrows {
         canvas.set_string(*x, *y, "▼", edge_style(*hot));
@@ -202,21 +254,25 @@ fn paint(app: &App, chart: &Chart, selected: usize, width: u16) -> Buffer {
         };
         draw_box(&mut canvas, app, chart, i, &look);
     }
+    let mut exits: BTreeMap<usize, (u16, bool)> = BTreeMap::new();
     for edge in &chart.edges {
         if let Some(source) = chart.slot(&edge.from) {
             let hot = chain.contains(&edge.from) && chain.contains(&edge.to);
-            let bottom = chart.slots[source].y + BOX_HEIGHT - 1;
-            let style = if chart.slots[source].id == chart.slots[selected].id {
-                Look {
-                    selected: true,
-                    in_chain: true,
-                }
-                .border()
-            } else {
-                edge_style(hot)
-            };
-            canvas.set_string(edge.out_x, bottom, "┬", style);
+            exits.entry(source).or_insert((edge.out_x, false)).1 |= hot;
         }
+    }
+    for (source, (x, hot)) in exits {
+        let style = if source == selected {
+            Look {
+                selected: true,
+                in_chain: true,
+            }
+            .border()
+        } else {
+            edge_style(hot)
+        };
+        let bottom = chart.slots[source].y + BOX_HEIGHT - 1;
+        canvas.set_string(x, bottom, "┬", style);
     }
     canvas
 }
@@ -257,5 +313,29 @@ pub fn draw_chart(frame: &mut Frame, area: Rect, app: &App) {
         for col in 0..inner.width {
             screen[(inner.x + col, inner.y + row)] = canvas[(col, scroll + row)].clone();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crossing_takes_its_brightness_from_the_vertical_line() {
+        let mut cell = EdgeCell::default();
+        cell.by_group.insert("down".into(), (UP | DOWN, false));
+        cell.by_group.insert("across".into(), (LEFT | RIGHT, true));
+        assert_eq!(cell.glyph(), ('│', false));
+        cell.by_group.insert("down".into(), (UP | DOWN, true));
+        cell.by_group.insert("across".into(), (LEFT | RIGHT, false));
+        assert_eq!(cell.glyph(), ('│', true));
+    }
+
+    #[test]
+    fn a_join_is_bright_when_any_line_through_it_is() {
+        let mut cell = EdgeCell::default();
+        cell.by_group.insert("a".into(), (UP | DOWN, false));
+        cell.by_group.insert("b".into(), (LEFT | DOWN, true));
+        assert_eq!(cell.glyph(), ('┤', true));
     }
 }

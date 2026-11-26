@@ -9,9 +9,9 @@ use ratatui::style::{Color, Modifier};
 use crate::model::{Decision, DecisionStatus, Graph, Note, State, Task};
 use crate::store::Store;
 use crate::tui::app::{App, STATE_ORDER, Tab};
-use crate::tui::chart;
 use crate::tui::source::Source;
 use crate::tui::ui;
+use crate::tui::{chart, chart_view};
 
 const WIDTH: u16 = 120;
 const HEIGHT: u16 = 30;
@@ -378,7 +378,11 @@ fn each_row_is_ordered_by_where_its_deps_sit_in_the_row_above() {
     ]);
     let rows = chart::rows(&graph, false);
     assert_eq!(rows[0], ["P", "Q", "R"]);
-    assert_eq!(rows[1], ["b", "c", "d", "a"], "c and d tie at 1, then ID");
+    assert_eq!(
+        rows[1],
+        ["b", "c", "d", "a"],
+        "c and d tie at 1 and keep ID order"
+    );
 }
 
 #[test]
@@ -535,4 +539,244 @@ fn the_chart_lays_out_a_graph_with_a_cycle() {
     let mut ids: Vec<&str> = laid.slots.iter().map(|s| s.id.as_str()).collect();
     ids.sort();
     assert_eq!(ids, ["a", "p", "q"]);
+}
+
+/// Screen position of a chart canvas cell, with the chart drawn at 120x30 and not scrolled:
+/// two header rows and the block's top border above, its left border beside.
+fn chart_cell(x: u16, y: u16) -> (usize, usize) {
+    (usize::from(x) + 1, usize::from(y) + 3)
+}
+
+fn char_at(screen: &[String], (x, y): (usize, usize)) -> char {
+    screen[y].chars().nth(x).unwrap()
+}
+
+#[test]
+fn the_diamond_draws_one_junction_and_an_arrow_into_each_box() {
+    let mut app = App::new(diamond(), "t".into());
+    press(&mut app, &[KeyCode::Tab]);
+    let screen = screen(&app);
+    let laid = app.chart();
+    assert_eq!(app.chart_width.get(), 118);
+
+    let into_api = laid.edges.iter().find(|e| e.to == "api").unwrap();
+    assert_eq!(
+        char_at(&screen, chart_cell(into_api.in_x, into_api.arrow)),
+        '▼'
+    );
+    let api = &laid.slots[laid.slot("api").unwrap()];
+    assert_eq!(into_api.in_x, api.x + 12);
+    assert_eq!(into_api.arrow + 1, api.y);
+
+    let (_, top) = chart_cell(0, into_api.top);
+    let (_, bottom) = chart_cell(0, into_api.arrow);
+    let junctions: Vec<char> = screen[top..=bottom]
+        .iter()
+        .flat_map(|l| l.chars().skip(1).take(118))
+        .filter(|c| "┬┴├┤┼".contains(*c))
+        .collect();
+    assert_eq!(junctions, ['┴'], "migrate fans out to api and cms");
+}
+
+#[test]
+fn a_row_wider_than_the_chart_wraps_onto_lines_of_the_same_layer() {
+    let tasks: Vec<String> = (0..10).map(|i| format!("t{i}")).collect();
+    let edges: Vec<(&str, &[&str])> = tasks.iter().map(|t| (t.as_str(), &[][..])).collect();
+    let laid = chart::lay_out(&graph_of(&edges), false, 58);
+    let placed: Vec<(usize, usize, u16, u16)> = laid
+        .slots
+        .iter()
+        .map(|s| (s.layer, s.line, s.x, s.y))
+        .collect();
+    let expected: Vec<(usize, usize, u16, u16)> = (0..10)
+        .map(|i| (0, i / 2, (i as u16 % 2) * 30, (i as u16 / 2) * 6))
+        .collect();
+    assert_eq!(placed, expected);
+    assert_eq!(laid.layers, [(0..10).collect::<Vec<_>>()]);
+}
+
+#[test]
+fn the_chart_scrolls_to_the_selection_and_clamps_when_d_hides_it() {
+    let mut chain: Vec<Task> = (0..6)
+        .map(|i| {
+            let deps: Vec<String> = (i > 0).then(|| format!("s{}", i - 1)).into_iter().collect();
+            let deps: Vec<&str> = deps.iter().map(String::as_str).collect();
+            task(&format!("s{i}"), "step", State::Done, &deps)
+        })
+        .collect();
+    chain.push(task("z", "left to do", State::Todo, &[]));
+    let mut graph = Graph::new("g");
+    graph.tasks = chain;
+    let mut app = App::new(graph, "t".into());
+    press(&mut app, &[KeyCode::Tab, KeyCode::End]);
+    assert_eq!(app.chart_selected_id().as_deref(), Some("s5"));
+
+    let draw = |app: &App| {
+        let mut terminal = Terminal::new(TestBackend::new(120, 15)).unwrap();
+        terminal.draw(|frame| ui::draw(frame, app)).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        (0..15u16)
+            .map(|y| {
+                (0..120u16)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<String>>()
+    };
+    let screen = draw(&app);
+    assert!(app.chart_scroll.get() > 0);
+    assert!(
+        screen.iter().any(|l| l.contains(" s5 ")),
+        "{}",
+        screen.join("\n")
+    );
+
+    press(&mut app, &[KeyCode::Char('d')]);
+    let screen = draw(&app);
+    assert_eq!(app.chart_scroll.get(), 0);
+    assert!(screen.iter().any(|l| l.contains(" z ")));
+}
+
+#[test]
+fn a_ready_box_carries_the_ready_mark() {
+    let mut app = App::new(diamond(), "t".into());
+    press(&mut app, &[KeyCode::Tab]);
+    let screen = screen(&app);
+    assert!(
+        screen
+            .iter()
+            .any(|l| l.contains(&format!("{} api ", ui::READY_MARK)))
+    );
+    assert!(
+        !screen
+            .iter()
+            .any(|l| l.contains(&format!("{} cms ", ui::READY_MARK)))
+    );
+}
+
+#[test]
+fn the_chart_selection_survives_a_reload() {
+    let mut app = App::new(diamond(), "t".into());
+    press(&mut app, &[KeyCode::Tab]);
+    app.chart_select("cms");
+    let mut graph = diamond();
+    graph
+        .tasks
+        .push(task("aaa", "Comes first", State::Todo, &[]));
+    app.reloaded(graph, "t".into());
+    assert_eq!(app.chart_selected_id().as_deref(), Some("cms"));
+}
+
+#[test]
+fn chart_keys_h_k_home_and_end_move_as_the_help_says() {
+    let mut app = App::new(diamond(), "t".into());
+    press(&mut app, &[KeyCode::Tab, KeyCode::End]);
+    assert_eq!(
+        app.chart_selected_id().as_deref(),
+        Some("e2e"),
+        "End: last box"
+    );
+    press(&mut app, &[KeyCode::Char('k')]);
+    assert_eq!(
+        app.chart_selected_id().as_deref(),
+        Some("api"),
+        "k: nearest box a row up"
+    );
+    press(&mut app, &[KeyCode::Char('l'), KeyCode::Char('l')]);
+    assert_eq!(
+        app.chart_selected_id().as_deref(),
+        Some("cms"),
+        "l stops at the row's end"
+    );
+    press(&mut app, &[KeyCode::Char('h'), KeyCode::Char('h')]);
+    assert_eq!(
+        app.chart_selected_id().as_deref(),
+        Some("api"),
+        "h stops at the row's start"
+    );
+    press(&mut app, &[KeyCode::Home]);
+    assert_eq!(
+        app.chart_selected_id().as_deref(),
+        Some("migrate"),
+        "Home: first box"
+    );
+    press(&mut app, &[KeyCode::Char('k')]);
+    assert_eq!(
+        app.chart_selected_id().as_deref(),
+        Some("migrate"),
+        "k stops at the top"
+    );
+}
+
+#[test]
+fn a_task_below_a_cycle_sits_below_it() {
+    let graph = graph_of(&[("A", &["Z"]), ("Z", &["Y"]), ("X", &["Y"]), ("Y", &["X"])]);
+    let layers = chart::layers(&graph, false);
+    assert!(
+        layers["Z"] > layers["Y"] && layers["Z"] > layers["X"],
+        "{layers:?}"
+    );
+    assert!(layers["A"] > layers["Z"], "{layers:?}");
+}
+
+#[test]
+fn wide_titles_are_cut_by_display_width_and_keep_the_border() {
+    let mut graph = diamond();
+    graph.tasks[0].title = "漢".repeat(30);
+    let mut app = App::new(graph, "t".into());
+    press(&mut app, &[KeyCode::Tab]);
+    let terminal = terminal(&app);
+    let buffer = terminal.backend().buffer();
+    let laid = app.chart();
+    let api = &laid.slots[laid.slot("api").unwrap()];
+    let (x, y) = chart_cell(api.x, api.y + 2);
+    let right = x as u16 + chart::BOX_WIDTH - 1;
+    assert_eq!(buffer[(right, y as u16)].symbol(), "│");
+    assert_eq!(
+        buffer[(right - 2, y as u16)].symbol(),
+        "…",
+        "12 wide characters, then …"
+    );
+    assert_eq!(
+        chart_view::cut(&"漢".repeat(30), 26),
+        format!("{}…", "漢".repeat(12))
+    );
+}
+
+#[test]
+fn the_up_line_counts_the_deps_it_cannot_fit() {
+    let deps: Vec<String> = ["TG-1", "TG-2", "TG-10", "TG-11", "TG-12", "TG-13"]
+        .map(String::from)
+        .into();
+    let line = chart_view::up_line(&deps, 26);
+    assert_eq!(line, "↑ TG-1, TG-2, TG-10 +3");
+    assert_eq!(chart_view::up_line(&deps[..2], 26), "↑ TG-1, TG-2");
+    let long = vec!["a-very-long-task-id-indeed-yes".to_owned(), "b".to_owned()];
+    let line = chart_view::up_line(&long, 26);
+    assert!(line.ends_with("… +1"), "{line}");
+    assert!(line.chars().count() <= 26, "{line}");
+}
+
+#[test]
+fn a_box_exit_is_bright_when_any_of_its_edges_is_on_the_chain() {
+    let mut app = App::new(diamond(), "t".into());
+    press(&mut app, &[KeyCode::Tab]);
+    app.chart_select("api");
+    let terminal = terminal(&app);
+    let buffer = terminal.backend().buffer();
+    let laid = app.chart();
+    let migrate = &laid.slots[laid.slot("migrate").unwrap()];
+    let out_x = laid
+        .edges
+        .iter()
+        .find(|e| e.from == "migrate")
+        .unwrap()
+        .out_x;
+    let (x, y) = chart_cell(out_x, migrate.y + chart::BOX_HEIGHT - 1);
+    let cell = &buffer[(x as u16, y as u16)];
+    assert_eq!(cell.symbol(), "┬");
+    assert!(
+        !cell.modifier.contains(Modifier::DIM),
+        "migrate to api is on the chain, migrate to cms is not"
+    );
 }
