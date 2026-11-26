@@ -120,6 +120,9 @@ pub enum Command {
         #[arg(long)]
         by: String,
     },
+
+    /// Browse the graph in a read-only terminal viewer that reloads as the file changes
+    View,
 }
 
 #[derive(Debug, Args)]
