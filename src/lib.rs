@@ -3,6 +3,7 @@ pub mod model;
 pub mod ops;
 mod render;
 pub mod store;
+mod tui;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -140,6 +141,10 @@ pub fn run(cli: Cli) -> Result<Output> {
             };
             Ok(Output::new(json!(names), human))
         }
+        Command::View if cli.json => {
+            bail!("the argument '--json' cannot be used with 'tg view': the viewer is interactive")
+        }
+        Command::View => tui::run(&store, cli.graph).map(|()| Output::new(Value::Null, "")),
         command => {
             let name = selected_graph(cli.graph)?;
             run_on_graph(&store, &name, command)
@@ -149,7 +154,9 @@ pub fn run(cli: Cli) -> Result<Output> {
 
 fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
     match command {
-        Command::Init { .. } | Command::Graphs => unreachable!("handled without a graph"),
+        Command::Init { .. } | Command::Graphs | Command::View => {
+            unreachable!("handled without a graph")
+        }
         Command::Add {
             id,
             title,
