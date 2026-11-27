@@ -97,10 +97,37 @@ fn add_without_an_id_takes_the_next_number() {
 
 #[test]
 fn numbers_grow_to_three_digits_past_99() {
-    let env = numbered();
+    let env = Env::new();
     env.run(&["add", "roll-99", "Ninety-nine"]);
+    env.run(&["prefix", "roll"]);
     assert_eq!(env.json(&["add", "Next"])["id"], "roll-100");
     assert_eq!(env.json(&["add", "Next"])["id"], "roll-101");
+}
+
+#[test]
+fn the_count_stops_cleanly_at_the_largest_number() {
+    let env = numbered();
+    let mut file = env.file();
+    file["last_number"] = json!(u64::MAX - 1);
+    std::fs::write(env.graph_file(), file.to_string()).unwrap();
+    assert_eq!(
+        env.json(&["add", "Last"])["id"],
+        format!("roll-{}", u64::MAX)
+    );
+    let before = std::fs::read(env.graph_file()).unwrap();
+    for args in [
+        &["add", "After the last"][..],
+        &["add", "After the last", "--dep", "roll-01"],
+    ] {
+        let err = env.fails(args);
+        assert!(
+            err.contains("has taken every number up to roll-18446744073709551615"),
+            "{err}"
+        );
+    }
+    let err = env.fails(&["add", "roll-18446744073709551615", "Again"]);
+    assert!(err.contains("already exists"), "{err}");
+    assert_eq!(std::fs::read(env.graph_file()).unwrap(), before);
 }
 
 #[test]
@@ -118,11 +145,18 @@ fn a_removed_number_is_never_reused() {
 }
 
 #[test]
-fn an_explicit_id_in_the_convention_is_accepted_and_moves_the_count_on() {
+fn an_explicit_id_is_accepted_only_when_it_is_the_next() {
     let env = numbered();
     assert_eq!(env.json(&["add", "roll-01", "First"])["id"], "roll-01");
-    assert_eq!(env.json(&["add", "roll-05", "Fifth"])["id"], "roll-05");
-    assert_eq!(env.json(&["add", "Next"])["id"], "roll-06");
+    assert_eq!(env.json(&["add", "roll-02", "Second"])["id"], "roll-02");
+    let before = std::fs::read(env.graph_file()).unwrap();
+    let err = env.fails(&["add", "roll-05", "Fifth"]);
+    assert!(
+        err.contains("roll-05 would skip numbers") && err.contains("the next, roll-03"),
+        "{err}"
+    );
+    assert_eq!(std::fs::read(env.graph_file()).unwrap(), before);
+    assert_eq!(env.json(&["add", "Next"])["id"], "roll-03");
 }
 
 #[test]

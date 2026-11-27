@@ -209,7 +209,7 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
             validate_prefix(&prefix)?;
             let (changed, next) = store.update(name, |graph| {
                 let changed = graph.set_prefix(&prefix)?;
-                Ok((changed, graph.next_id().expect("the prefix is set")))
+                Ok((changed, graph.next_id()?.expect("the prefix is set")))
             })?;
             let human = if changed {
                 format!("graph {name} now numbers its tasks {prefix}-NN; the next is {next}")

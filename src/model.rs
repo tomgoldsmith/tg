@@ -236,10 +236,25 @@ impl Graph {
         in_tasks.chain(self.last_number).max().unwrap_or(0)
     }
 
+    /// The number `tg add <title>` would take next under `prefix`; fails once every number
+    /// has been taken.
+    fn next_number(&self, prefix: &str) -> Result<u64> {
+        let highest = self.highest_number(prefix);
+        highest.checked_add(1).ok_or_else(|| {
+            anyhow!(
+                "graph {} has taken every number up to {}, the largest tg can count to",
+                self.name,
+                numbered_id(prefix, highest)
+            )
+        })
+    }
+
     /// The ID `tg add <title>` would give the next task, when the graph has a prefix.
-    pub fn next_id(&self) -> Option<String> {
-        let prefix = self.prefix.as_deref()?;
-        Some(numbered_id(prefix, self.highest_number(prefix) + 1))
+    pub fn next_id(&self) -> Result<Option<String>> {
+        let Some(prefix) = self.prefix.as_deref() else {
+            return Ok(None);
+        };
+        Ok(Some(numbered_id(prefix, self.next_number(prefix)?)))
     }
 
     /// Sets the prefix on a graph that has none, counting from the highest task already
@@ -262,7 +277,7 @@ impl Graph {
 
     /// The ID for a new task, and records its number when the graph has a prefix. Without a
     /// prefix, `id` must be given and is taken as it is. With one, `None` takes the next number,
-    /// and a given ID must be `<prefix>-NN` above every number taken so far.
+    /// and a given ID must be that next number, as `<prefix>-NN`.
     pub fn claim_id(&mut self, id: Option<&str>) -> Result<String> {
         let Some(prefix) = self.prefix.clone() else {
             let Some(id) = id else {
@@ -273,32 +288,39 @@ impl Graph {
             };
             return Ok(id.to_owned());
         };
-        let highest = self.highest_number(&prefix);
-        let next = numbered_id(&prefix, highest + 1);
-        let n = match id {
-            None => highest + 1,
-            Some(id) if self.find(id).is_some() => {
-                bail!("task {id} already exists in graph {}", self.name)
+        if let Some(id) = id
+            && self.find(id).is_some()
+        {
+            bail!("task {id} already exists in graph {}", self.name);
+        }
+        let n = self.next_number(&prefix)?;
+        let next = numbered_id(&prefix, n);
+        if let Some(id) = id
+            && id != next
+        {
+            let Some(given) = id_number(&prefix, id) else {
+                bail!(
+                    "task IDs in graph {} are {prefix}-NN, numbered by tg ({prefix}-01, {prefix}-02, …), and {id} is not; leave the ID out to take the next, {next}",
+                    self.name
+                );
+            };
+            if given < n {
+                bail!(
+                    "{id} is not above {}, the highest number taken in graph {}: numbers only go up, so none is reused; leave the ID out to take the next, {next}",
+                    numbered_id(&prefix, n - 1),
+                    self.name
+                );
             }
-            Some(id) => {
-                let Some(n) = id_number(&prefix, id) else {
-                    bail!(
-                        "task IDs in graph {} are {prefix}-NN, numbered by tg ({prefix}-01, {prefix}-02, …), and {id} is not; leave the ID out to take the next, {next}",
-                        self.name
-                    );
-                };
-                if n <= highest {
-                    bail!(
-                        "{id} is not above {}, the highest number taken in graph {}: numbers only go up, so none is reused; leave the ID out to take the next, {next}",
-                        numbered_id(&prefix, highest),
-                        self.name
-                    );
-                }
-                n
-            }
-        };
+            bail!(
+                "{id} would skip numbers in graph {}: tg numbers tasks in order; leave the ID out to take the next, {next}",
+                self.name
+            );
+        }
+        if self.find(&next).is_some() {
+            bail!("task {next} already exists in graph {}", self.name);
+        }
         self.last_number = Some(n);
-        Ok(numbered_id(&prefix, n))
+        Ok(next)
     }
 
     pub fn decision_mut(&mut self, id: &str) -> Result<&mut Decision> {
