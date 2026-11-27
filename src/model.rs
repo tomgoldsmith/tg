@@ -15,6 +15,14 @@ pub struct Graph {
     pub version: u32,
     pub name: String,
     pub created_at: String,
+    /// Task IDs follow `<prefix>-NN` when set; `tg add` numbers new tasks with it. Left out of
+    /// the file when unset, so graphs without one keep their bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    /// The highest number a `<prefix>-NN` task has taken, so a removed task's number is never
+    /// handed out again. Set exactly when `prefix` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_number: Option<u64>,
     pub tasks: Vec<Task>,
     pub decisions: Vec<Decision>,
 }
@@ -125,6 +133,37 @@ pub fn validate_name(kind: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+/// The longest prefix `tg init --prefix` and `tg prefix` take.
+pub const PREFIX_MAX: usize = 8;
+
+/// Checks a task ID prefix against `[a-z][a-z0-9]*`, at most [`PREFIX_MAX`] characters.
+pub fn validate_prefix(prefix: &str) -> Result<()> {
+    let mut chars = prefix.chars();
+    let first_ok = chars.next().is_some_and(|c| c.is_ascii_lowercase());
+    let rest_ok = chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    if !(first_ok && rest_ok) || prefix.len() > PREFIX_MAX {
+        bail!(
+            "invalid prefix {prefix:?}: use up to {PREFIX_MAX} lowercase letters and digits, starting with a letter, such as roll"
+        );
+    }
+    Ok(())
+}
+
+/// The task ID numbered `n` under `prefix`: two digits, more past 99 (`roll-01`, `roll-100`).
+pub fn numbered_id(prefix: &str, n: u64) -> String {
+    format!("{prefix}-{n:02}")
+}
+
+/// The number in `id` when it is written exactly as [`numbered_id`] writes it under `prefix`.
+fn id_number(prefix: &str, id: &str) -> Option<u64> {
+    let digits = id.strip_prefix(prefix)?.strip_prefix('-')?;
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n = digits.parse::<u64>().ok().filter(|n| *n > 0)?;
+    (numbered_id(prefix, n) == id).then_some(n)
+}
+
 pub fn now() -> String {
     OffsetDateTime::now_utc()
         .replace_nanosecond(0)
@@ -139,6 +178,8 @@ impl Graph {
             version: FORMAT_VERSION,
             name: name.to_owned(),
             created_at: now(),
+            prefix: None,
+            last_number: None,
             tasks: Vec::new(),
             decisions: Vec::new(),
         }
@@ -183,6 +224,76 @@ impl Graph {
             .max()
             .unwrap_or(0);
         format!("D{}", last + 1)
+    }
+
+    /// The highest number taken under `prefix`: the stored counter, or a higher numbered task.
+    fn highest_number(&self, prefix: &str) -> u64 {
+        let in_tasks = self.tasks.iter().filter_map(|t| id_number(prefix, &t.id));
+        in_tasks.chain(self.last_number).max().unwrap_or(0)
+    }
+
+    /// The ID `tg add <title>` would give the next task, when the graph has a prefix.
+    pub fn next_id(&self) -> Option<String> {
+        let prefix = self.prefix.as_deref()?;
+        Some(numbered_id(prefix, self.highest_number(prefix) + 1))
+    }
+
+    /// Sets the prefix on a graph that has none, counting from the highest task already
+    /// numbered under it. Returns whether it changed; the same prefix again changes nothing.
+    pub fn set_prefix(&mut self, prefix: &str) -> Result<bool> {
+        match self.prefix.as_deref() {
+            Some(current) if current == prefix => Ok(false),
+            Some(current) => bail!(
+                "graph {} already numbers its tasks {current}-NN; a prefix cannot change once set",
+                self.name
+            ),
+            None => {
+                self.last_number = Some(self.highest_number(prefix));
+                self.prefix = Some(prefix.to_owned());
+                Ok(true)
+            }
+        }
+    }
+
+    /// The ID for a new task, and records its number when the graph has a prefix. Without a
+    /// prefix, `id` must be given and is taken as it is. With one, `None` takes the next number,
+    /// and a given ID must be `<prefix>-NN` above every number taken so far.
+    pub fn claim_id(&mut self, id: Option<&str>) -> Result<String> {
+        let Some(prefix) = self.prefix.clone() else {
+            let Some(id) = id else {
+                bail!(
+                    "graph {} has no ID prefix, so a task needs an ID: `tg add <ID> <title>`, or set a prefix with `tg prefix <p>`",
+                    self.name
+                );
+            };
+            return Ok(id.to_owned());
+        };
+        let highest = self.highest_number(&prefix);
+        let next = numbered_id(&prefix, highest + 1);
+        let n = match id {
+            None => highest + 1,
+            Some(id) if self.find(id).is_some() => {
+                bail!("task {id} already exists in graph {}", self.name)
+            }
+            Some(id) => {
+                let Some(n) = id_number(&prefix, id) else {
+                    bail!(
+                        "task IDs in graph {} are {prefix}-NN, numbered by tg ({prefix}-01, {prefix}-02, …), and {id} is not; leave the ID out to take the next, {next}",
+                        self.name
+                    );
+                };
+                if n <= highest {
+                    bail!(
+                        "{id} is not above {}, the highest number taken in graph {}: numbers only go up, so none is reused; leave the ID out to take the next, {next}",
+                        numbered_id(&prefix, highest),
+                        self.name
+                    );
+                }
+                n
+            }
+        };
+        self.last_number = Some(n);
+        Ok(numbered_id(&prefix, n))
     }
 
     pub fn decision_mut(&mut self, id: &str) -> Result<&mut Decision> {
@@ -253,6 +364,37 @@ mod tests {
     fn rejects_names_outside_the_pattern() {
         for bad in ["", "../x", "..", "a/b", "-a", "_a", "a.json", "a b", "é"] {
             assert!(validate_name("task ID", bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn prefixes_are_short_lowercase_and_start_with_a_letter() {
+        for ok in ["r", "roll", "tg2", "abcdefgh"] {
+            assert!(validate_prefix(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "Roll", "2tg", "ro-ll", "ro_ll", "abcdefghi", "é"] {
+            assert!(validate_prefix(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_canonical_spelling_of_a_number_counts() {
+        assert_eq!(id_number("roll", "roll-01"), Some(1));
+        assert_eq!(id_number("roll", "roll-99"), Some(99));
+        assert_eq!(id_number("roll", "roll-100"), Some(100));
+        for other in [
+            "roll-1",
+            "roll-001",
+            "roll-00",
+            "roll-0100",
+            "roll-+1",
+            "roll-1a",
+            "roll01",
+            "rolls-01",
+            "ROLL-01",
+            "roll-",
+        ] {
+            assert_eq!(id_number("roll", other), None, "{other}");
         }
     }
 

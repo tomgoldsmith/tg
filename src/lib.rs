@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 use cli::{Changes, Cli, Command, DepAction, Field, GraphFormat};
-use model::{Decision, DecisionStatus, Graph, Note, Task, validate_name};
+use model::{Decision, DecisionStatus, Graph, Note, Task, validate_name, validate_prefix};
 use store::Store;
 
 /// What a command prints: `json` under `--json`, `human` otherwise.
@@ -30,6 +30,15 @@ impl Output {
 
 pub(crate) fn to_json<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).expect("model types always serialize")
+}
+
+/// A graph as `init` prints it: as stored, with `prefix` and `last_number` present as `null`
+/// when unset, since the file leaves them out.
+fn graph_json(graph: &Graph) -> Value {
+    let mut value = to_json(graph);
+    value["prefix"] = json!(graph.prefix);
+    value["last_number"] = json!(graph.last_number);
+    value
 }
 
 fn task_json(graph: &Graph, task: &Task) -> Value {
@@ -125,12 +134,18 @@ fn selected_graph(graph: Option<String>) -> Result<String> {
 pub fn run(cli: Cli) -> Result<Output> {
     let store = Store::from_env()?;
     match cli.command {
-        Command::Init { name } => {
-            let graph = store.create(&name)?;
+        Command::Init { name, prefix } => {
+            let graph = store.create_with_prefix(&name, prefix.as_deref())?;
             let path = store.graph_path(&name);
+            let numbering = match &graph.prefix {
+                Some(prefix) => {
+                    format!("; tasks are numbered {}, …", model::numbered_id(prefix, 1))
+                }
+                None => String::new(),
+            };
             Ok(Output::new(
-                to_json(&graph),
-                format!("created graph {name} at {}", path.display()),
+                graph_json(&graph),
+                format!("created graph {name} at {}{numbering}", path.display()),
             ))
         }
         Command::Graphs => {
@@ -138,7 +153,7 @@ pub fn run(cli: Cli) -> Result<Output> {
             let human = if names.is_empty() {
                 format!("no graphs in {}", store.dir().display())
             } else {
-                names.join("\n")
+                graphs_table(&store, &names)
             };
             Ok(Output::new(json!(names), human))
         }
@@ -163,26 +178,72 @@ pub fn run(cli: Cli) -> Result<Output> {
     }
 }
 
+/// One graph per line, followed by its numbering for those with a prefix. A graph that cannot
+/// be read is still listed, without one.
+fn graphs_table(store: &Store, names: &[String]) -> String {
+    let numberings: Vec<Option<String>> = names
+        .iter()
+        .map(|name| {
+            let prefix = store.read(name).ok()?.prefix?;
+            Some(format!("{prefix}-NN"))
+        })
+        .collect();
+    let width = names.iter().map(|n| n.chars().count()).max().unwrap_or(0);
+    let lines: Vec<String> = names
+        .iter()
+        .zip(&numberings)
+        .map(|(name, numbering)| match numbering {
+            Some(numbering) => format!("{name:<width$}  {numbering}"),
+            None => name.clone(),
+        })
+        .collect();
+    lines.join("\n")
+}
+
 fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
     match command {
         Command::Init { .. } | Command::Graphs | Command::View { .. } | Command::Copy { .. } => {
             unreachable!("handled without a graph")
         }
+        Command::Prefix { prefix } => {
+            validate_prefix(&prefix)?;
+            let (changed, next) = store.update(name, |graph| {
+                let changed = graph.set_prefix(&prefix)?;
+                Ok((changed, graph.next_id().expect("the prefix is set")))
+            })?;
+            let human = if changed {
+                format!("graph {name} now numbers its tasks {prefix}-NN; the next is {next}")
+            } else {
+                format!("graph {name} already numbers its tasks {prefix}-NN; the next is {next}")
+            };
+            Ok(Output::new(
+                json!({ "name": name, "next_id": next, "prefix": prefix }),
+                human,
+            ))
+        }
         Command::Add {
-            id,
-            title,
+            words,
             repo,
             branch,
             worktree,
             owner,
             deps,
         } => {
-            validate_name("task ID", &id)?;
+            let (id, title) = match <[String; 2]>::try_from(words) {
+                Ok([id, title]) => (Some(id), title),
+                Err(mut words) => (None, words.pop().expect("clap requires a title")),
+            };
+            if let Some(id) = &id {
+                validate_name("task ID", id)?;
+            }
             let worktree = worktree.map(absolute_worktree).transpose()?;
             let task = store.update(name, |graph| {
-                if graph.find(&id).is_some() {
+                if let Some(id) = id.as_deref()
+                    && graph.find(id).is_some()
+                {
                     bail!("task {id} already exists in graph {name}");
                 }
+                let id = graph.claim_id(id.as_deref())?;
                 if deps.contains(&id) {
                     bail!(
                         "cannot add {id}: depending on itself would create the cycle {id} -> {id}"
@@ -202,7 +263,7 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
                 graph.tasks.push(task.clone());
                 Ok(task)
             })?;
-            Ok(Output::new(to_json(&task), format!("added {id}")))
+            Ok(Output::new(to_json(&task), format!("added {}", task.id)))
         }
         Command::List { states, repo } => {
             let graph = store.read(name)?;

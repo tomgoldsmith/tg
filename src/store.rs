@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{FORMAT_VERSION, Graph, validate_name};
+use crate::model::{FORMAT_VERSION, Graph, validate_name, validate_prefix};
 
 /// A kind of file kept in `$TG_HOME`: one `<name><SUFFIX>.json` per document, with a
 /// `<name><SUFFIX>.lock` beside it.
@@ -221,8 +221,19 @@ impl DocStore<Graph> {
 
     /// Creates and saves an empty graph called `name`; fails if it exists.
     pub fn create(&self, name: &str) -> Result<Graph> {
+        self.create_with_prefix(name, None)
+    }
+
+    /// Creates and saves an empty graph called `name` whose tasks are numbered `<prefix>-NN`
+    /// when a prefix is given; fails if it exists.
+    pub fn create_with_prefix(&self, name: &str, prefix: Option<&str>) -> Result<Graph> {
         Self::validate(name)?;
-        self.create_new(Graph::new(name))
+        let mut graph = Graph::new(name);
+        if let Some(prefix) = prefix {
+            validate_prefix(prefix)?;
+            graph.set_prefix(prefix)?;
+        }
+        self.create_new(graph)
     }
 }
 
