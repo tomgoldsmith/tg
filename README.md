@@ -11,9 +11,9 @@ which tg
 
 ## Where graphs live
 
-One JSON file per graph at `$TG_HOME/<graph>.json`. `TG_HOME` defaults to `~/.claude/taskgraph/`, created on the first write. It must be an absolute path; a leading `~/` is expanded from `HOME`. Pick the graph with `--graph <name>` or `TG_GRAPH`. Graph names and task IDs match `[A-Za-z0-9][A-Za-z0-9_-]*`.
+One JSON file per graph at `$TG_HOME/<graph>.json`. `TG_HOME` defaults to `~/.claude/taskgraph/`, created on the first write. It must be an absolute path; a leading `~/` is expanded from `HOME`. Pick the graph with `--graph <name>` or `TG_GRAPH`. Graph names and task IDs match `[A-Za-z0-9][A-Za-z0-9_-]*`; a graph with a prefix numbers its task IDs for you, as in [Task IDs](#task-ids).
 
-Every change takes an exclusive lock on `<graph>.lock`, writes `.<graph>.json.tmp` in the same directory, fsyncs it and renames it over the graph, so concurrent `tg` calls from several agents all land and a reader never sees a half-written file. Once the rename lands the change is saved: if the directory cannot be fsynced afterwards, `tg` prints a warning on stderr and still exits 0. Reads take a shared lock. The file starts with `"version": 1`, keeps tasks sorted by ID and is byte-stable when saved unchanged, so it diffs cleanly.
+Every change takes an exclusive lock on `<graph>.lock`, writes `.<graph>.json.tmp` in the same directory, fsyncs it and renames it over the graph, so concurrent `tg` calls from several agents all land and a reader never sees a half-written file. Once the rename lands the change is saved: if the directory cannot be fsynced afterwards, `tg` prints a warning on stderr and still exits 0. Reads take a shared lock. The file starts with `"version": 1`, or `"version": 2` for a graph with a prefix, keeps tasks sorted by ID and is byte-stable when saved unchanged, so it diffs cleanly. A graph's `prefix` and `last_number` are left out of the file until it has a prefix, so graphs made before prefixes existed keep version 1 and their bytes.
 
 `tg` refuses a file it cannot fully understand rather than lose data when it saves: a newer format version, a field it does not know, or a `"name"` that does not match the file name (a graph file copied to a new name, say).
 
@@ -21,29 +21,51 @@ Every change takes an exclusive lock on `<graph>.lock`, writes `.<graph>.json.tm
 
 ```sh
 export TG_GRAPH=billing
-tg init billing
-tg add A "Schema migration" --repo api
-tg add B "API endpoint" --repo api --dep A
-tg add C "CMS screen" --repo web --dep A
-tg add D "End-to-end check" --dep B --dep C
-tg ready                                   # A
-tg set A --state in_progress --owner eng-1 --branch feat/a --worktree ../api-a
-tg note A "migration needs a backfill" --by eng-1
-tg decide "Backfill in a separate job" --by em --default --task A
-tg set A --state done --head 1a2b3c4 --pr 101
-tg ready                                   # B and C
-tg blocked                                 # D, waiting on B and C
+tg init billing --prefix bill
+tg add "Schema migration" --repo api                         # bill-01
+tg add "API endpoint" --repo api --dep bill-01               # bill-02
+tg add "CMS screen" --repo web --dep bill-01                 # bill-03
+tg add "End-to-end check" --dep bill-02 --dep bill-03        # bill-04
+tg ready                                   # bill-01
+tg set bill-01 --state in_progress --owner eng-1 --branch feat/a --worktree ../api-a
+tg note bill-01 "migration needs a backfill" --by eng-1
+tg decide "Backfill in a separate job" --by em --default --task bill-01
+tg set bill-01 --state review --head 1a2b3c4 --pr 101
+tg add "Fix bill-01 review findings" --dep bill-01           # bill-05
+tg set bill-01 --state done
+tg ready                                   # bill-02, bill-03 and bill-05
+tg blocked                                 # bill-04, waiting on bill-02 and bill-03
 tg rule D1 --by tom
 tg graph > billing.mmd
 ```
+
+## Task IDs
+
+A graph made with `tg init <name> --prefix <p>`, or given one later with `tg prefix <p>`, numbers its tasks `<p>-01`, `<p>-02`, … (Tom, 27 Nov 2026). The prefix is up to 8 lowercase letters and digits, starting with a letter: `roll`, `memo`, `tg`. Pick one per graph, short and named for the work.
+
+- `tg add <title>`, with one argument, takes the next number: the highest number the graph has taken, plus one. Numbers have two digits and grow to three past 99 (`roll-99`, `roll-100`).
+- `tg add <ID> <title>`, with two, takes the ID given. On a graph with a prefix it must be the next ID, spelled as `tg` spells it (`roll-07`, not `roll-7` or `ROLL-07`); anything else, a number skipped ahead included, is refused with the next ID to use instead.
+- One argument is always the title, even one that looks like an ID: `tg add roll-05` adds the next task titled `roll-05`, and says so on stderr. Take each new ID from the output (`added roll-05`, or `id` under `--json`) before naming it in a `--dep`.
+- Numbers only go up. A removed task's number is never handed out again: the graph keeps the highest number taken in `last_number`.
+- A fix round is a new task with the next number and a dependency on the task it fixes, not a suffix on the reviewed task's ID:
+
+  ```sh
+  tg add "Fix roll-03 review findings" --dep roll-03          # roll-07
+  ```
+
+- A graph with a prefix is saved as format version 2, which a `tg` from before prefixes cannot read: it asks to be upgraded.
+- A prefix cannot change once set: briefs, branches and notes already name the IDs. `tg prefix` with the same prefix again changes nothing. Setting a prefix on a graph that has tasks keeps their IDs and counts on from the highest `<p>-NN` among them, so `roll-04` already in the graph makes the next `roll-05`.
+
+A graph with no prefix works as it always has: every `tg add` names its ID, in any form the ID pattern allows, and `tg add <title>` alone is refused.
 
 ## Commands
 
 | Command | Does |
 |---|---|
-| `tg init <name>` | Create a graph; fails if it exists |
-| `tg graphs` | List graphs in `$TG_HOME` |
-| `tg add <ID> <title> [--repo R] [--branch B] [--worktree P] [--owner O] [--dep ID]...` | Add a task in `todo`; fails if the ID exists, a dep is unknown or the task names itself as a dep. `--worktree` is stored as an absolute path, joined to the current directory with symlinks left as given, whether or not it exists yet |
+| `tg init <name> [--prefix P]` | Create a graph; fails if it exists. `--prefix` numbers its tasks `P-01`, `P-02`, …; see [Task IDs](#task-ids) |
+| `tg prefix <P>` | Number a graph's tasks `P-NN` from now on. Refuses to change a prefix once set; the same prefix again changes nothing |
+| `tg graphs` | List graphs in `$TG_HOME`, with `P-NN` beside each graph that has a prefix |
+| `tg add [ID] <title> [--repo R] [--branch B] [--worktree P] [--owner O] [--dep ID]...` | Add a task in `todo`; fails if the ID exists, a dep is unknown or the task names itself as a dep. One argument is the title, and the task takes the graph's next `P-NN` ID; two are the ID and the title. A graph with a prefix takes only its next `P-NN` ID, and one without needs the ID; see [Task IDs](#task-ids). `--worktree` is stored as an absolute path, joined to the current directory with symlinks left as given, whether or not it exists yet |
 | `tg set <ID> [--state S] [--title T] [--repo R] [--branch B] [--worktree P] [--head SHA] [--pr N] [--owner O] [--clear FIELD]...` | Change only the given fields; `--worktree` is made absolute as for `add`. `--clear` takes `repo`, `branch`, `worktree`, `head`, `pr` or `owner` |
 | `tg dep add <ID> <DEP>` | Make ID wait for DEP. Refuses a cycle and names it: `A -> C -> B -> A`. Adding an existing edge changes nothing |
 | `tg dep rm <ID> <DEP>` | Remove the edge; fails if it is not there |
@@ -67,7 +89,7 @@ Line breaks in titles and notes print as spaces in the tables; `tg graph` keeps 
 
 With `--json`, stdout carries one JSON value. Every optional field is present, as `null` when unset. Timestamps are RFC 3339 UTC to the second. Keys print in alphabetical order.
 
-A task, printed by `add`, `set`, `note`, `dep add`, `dep rm`, and in arrays by `list` and `ready`:
+A task, printed by `add` (with the ID it took), `set`, `note`, `dep add`, `dep rm`, and in arrays by `list` and `ready`:
 
 ```json
 {
@@ -95,8 +117,9 @@ Other commands:
 | `blocked` | An array of tasks, each plus `"waiting_on": ["B", "C"]`, every dep holding it, and `"missing": ["C"]`, those of them not in the graph. `waiting_on` is `[]` for a task in `blocked` that no dep holds |
 | `rm` | `{ "removed": <task>, "unlinked": ["IDs that lost an edge"] }` |
 | `graph` | `{ "format": "mermaid", "text": "flowchart TD\n..." }` |
-| `init` | The new graph: `{ "created_at", "decisions": [], "name", "tasks": [], "version": 1 }` |
-| `graphs` | `["billing", "other"]` |
+| `init` | The new graph: `{ "created_at", "decisions": [], "last_number", "name", "prefix", "tasks": [], "version" }`, where `version` is 1, or 2 with a prefix. `prefix` is `null` for a graph without one, and `last_number`, the highest number taken, is `0` with one and `null` without |
+| `prefix` | `{ "name": "billing", "next_id": "bill-05", "prefix": "bill" }` |
+| `graphs` | `["billing", "other"]`, names only |
 | `decide`, `rule` | A decision; `decisions` prints an array of them |
 
 A decision:
@@ -120,7 +143,7 @@ Errors go to stderr with exit status 1 (2 for a usage error). With `--json`, std
 
 ## Viewer
 
-`tg view` opens a read-only terminal viewer on the graph from `--graph` or `TG_GRAPH`, the [copybook](#copybook) from `--book` or `TG_BOOK`, or both. With no graph and no `--book`, you pick a graph from the ones in `$TG_HOME` first, and a book from `TG_BOOK` is shown beside it. `--book` naming no book is an error; `TG_BOOK` naming no book is not, since it is often set for the copy commands: the viewer opens without a Copy tab and says `TG_BOOK names no book <name>` in the status line. A graph gets the Tasks, Chart and Decisions tabs and a book gets a Copy tab; with only a book, Copy is the only tab. It never writes the graph or the book. It re-reads each file whenever it changes, keeps the selection on the same task or entry and shows the time of the last reload in the header. If a read fails, it keeps showing the last good read and puts the error in the status line.
+`tg view` opens a read-only terminal viewer on the graph from `--graph` or `TG_GRAPH`, the [copybook](#copybook) from `--book` or `TG_BOOK`, or both. With no graph and no `--book`, you pick a graph from the ones in `$TG_HOME` first, and a book from `TG_BOOK` is shown beside it. `--book` naming no book is an error; `TG_BOOK` naming no book is not, since it is often set for the copy commands: the viewer opens without a Copy tab and says `TG_BOOK names no book <name>` in the status line. A graph gets the Tasks, Chart and Decisions tabs and a book gets a Copy tab; with only a book, Copy is the only tab. It never writes the graph or the book. It re-reads each file whenever it changes, keeps the selection on the same task or entry and shows the time of the last reload in the header, beside the graph's name and its `P-NN` numbering when it has a prefix. If a read fails, it keeps showing the last good read and puts the error in the status line.
 
 ```sh
 tg view --graph billing

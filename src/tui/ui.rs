@@ -149,7 +149,11 @@ fn draw_tabs(frame: &mut Frame, area: Rect, app: &App) {
 
 fn graph_counts(app: &App) -> Vec<Span<'_>> {
     let graph = app.graph();
-    let mut spans = vec![Span::from(" "), graph.name.clone().bold(), Span::from("  ")];
+    let mut spans = vec![Span::from(" "), graph.name.clone().bold()];
+    if let Some(prefix) = &graph.prefix {
+        spans.push(Span::from(format!(" {prefix}-NN")).dim());
+    }
+    spans.push(Span::from("  "));
     for state in STATES {
         let count = graph.tasks.iter().filter(|t| t.state == state).count();
         spans.push(state_span(state));

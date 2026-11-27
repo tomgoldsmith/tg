@@ -22,15 +22,37 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Create a graph
-    Init { name: String },
+    Init {
+        name: String,
+        /// Number tasks <PREFIX>-01, <PREFIX>-02, …: lowercase letters and digits, starting
+        /// with a letter
+        #[arg(long)]
+        prefix: Option<String>,
+    },
+
+    /// Number a graph's tasks <PREFIX>-01, <PREFIX>-02, …; refused once it has a prefix
+    Prefix {
+        /// Up to 8 lowercase letters and digits, starting with a letter, such as roll. Tasks
+        /// already numbered <PREFIX>-NN keep their IDs and the count goes on from the highest
+        prefix: String,
+    },
 
     /// List the graphs in $TG_HOME
     Graphs,
 
-    /// Add a task
+    /// Add a task. With one argument, it is the title and the task takes the graph's next
+    /// <prefix>-NN ID; with two, the first is the ID
+    #[command(
+        override_usage = "tg add [OPTIONS] [ID] <TITLE>",
+        after_help = "Examples:\n  tg add \"Schema migration\"            # takes the next ID, such as roll-03\n  tg add roll-03 \"Schema migration\"    # the same, ID given\n  tg add A \"Schema migration\"          # a graph with no prefix"
+    )]
     Add {
-        id: String,
-        title: String,
+        /// The title; or the ID, when a title follows it
+        #[arg(value_name = "TITLE")]
+        first: String,
+        /// The title, when the first argument is the ID
+        #[arg(hide = true)]
+        second: Option<String>,
         #[arg(long)]
         repo: Option<String>,
         #[arg(long)]

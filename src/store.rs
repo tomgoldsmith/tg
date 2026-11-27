@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{FORMAT_VERSION, Graph, validate_name};
+use crate::model::{FORMAT_VERSION, Graph, validate_name, validate_prefix};
 
 /// A kind of file kept in `$TG_HOME`: one `<name><SUFFIX>.json` per document, with a
 /// `<name><SUFFIX>.lock` beside it.
@@ -20,6 +20,8 @@ pub trait Document: Serialize + DeserializeOwned {
     const SUFFIX: &'static str;
     /// The command that creates one, named when a document is missing.
     const INIT: &'static str;
+    /// The newest format version this tg reads; it reads every version from 1 up to it.
+    const MAX_VERSION: u32 = FORMAT_VERSION;
 
     fn name(&self) -> &str;
 
@@ -159,15 +161,16 @@ impl<D: Document> DocStore<D> {
         let bytes = fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
         let not_valid = || format!("{} is not a valid {} file", path.display(), D::KIND);
         let Versioned { version } = serde_json::from_slice(&bytes).with_context(not_valid)?;
-        if version > FORMAT_VERSION {
+        let max = D::MAX_VERSION;
+        if version > max {
             bail!(
-                "{} has format version {version}, written by a newer tg; this tg reads version {FORMAT_VERSION}: upgrade tg",
+                "{} has format version {version}, written by a newer tg; this tg reads version {max}: upgrade tg",
                 path.display()
             );
         }
-        if version != FORMAT_VERSION {
+        if version < FORMAT_VERSION {
             bail!(
-                "{} has format version {version}, and this tg reads version {FORMAT_VERSION}",
+                "{} has format version {version}, and this tg reads version {max}",
                 path.display()
             );
         }
@@ -221,8 +224,19 @@ impl DocStore<Graph> {
 
     /// Creates and saves an empty graph called `name`; fails if it exists.
     pub fn create(&self, name: &str) -> Result<Graph> {
+        self.create_with_prefix(name, None)
+    }
+
+    /// Creates and saves an empty graph called `name` whose tasks are numbered `<prefix>-NN`
+    /// when a prefix is given; fails if it exists.
+    pub fn create_with_prefix(&self, name: &str, prefix: Option<&str>) -> Result<Graph> {
         Self::validate(name)?;
-        self.create_new(Graph::new(name))
+        let mut graph = Graph::new(name);
+        if let Some(prefix) = prefix {
+            validate_prefix(prefix)?;
+            graph.set_prefix(prefix)?;
+        }
+        self.create_new(graph)
     }
 }
 
