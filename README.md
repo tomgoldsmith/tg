@@ -13,7 +13,7 @@ which tg
 
 One JSON file per graph at `$TG_HOME/<graph>.json`. `TG_HOME` defaults to `~/.claude/taskgraph/`, created on the first write. It must be an absolute path; a leading `~/` is expanded from `HOME`. Pick the graph with `--graph <name>` or `TG_GRAPH`. Graph names and task IDs match `[A-Za-z0-9][A-Za-z0-9_-]*`; a graph with a prefix numbers its task IDs for you, as in [Task IDs](#task-ids).
 
-Every change takes an exclusive lock on `<graph>.lock`, writes `.<graph>.json.tmp` in the same directory, fsyncs it and renames it over the graph, so concurrent `tg` calls from several agents all land and a reader never sees a half-written file. Once the rename lands the change is saved: if the directory cannot be fsynced afterwards, `tg` prints a warning on stderr and still exits 0. Reads take a shared lock. The file starts with `"version": 1`, keeps tasks sorted by ID and is byte-stable when saved unchanged, so it diffs cleanly. A graph's `prefix` and `last_number` are left out of the file until it has a prefix, so graphs made before prefixes existed keep their bytes.
+Every change takes an exclusive lock on `<graph>.lock`, writes `.<graph>.json.tmp` in the same directory, fsyncs it and renames it over the graph, so concurrent `tg` calls from several agents all land and a reader never sees a half-written file. Once the rename lands the change is saved: if the directory cannot be fsynced afterwards, `tg` prints a warning on stderr and still exits 0. Reads take a shared lock. The file starts with `"version": 1`, or `"version": 2` for a graph with a prefix, keeps tasks sorted by ID and is byte-stable when saved unchanged, so it diffs cleanly. A graph's `prefix` and `last_number` are left out of the file until it has a prefix, so graphs made before prefixes existed keep version 1 and their bytes.
 
 `tg` refuses a file it cannot fully understand rather than lose data when it saves: a newer format version, a field it does not know, or a `"name"` that does not match the file name (a graph file copied to a new name, say).
 
@@ -44,7 +44,8 @@ tg graph > billing.mmd
 A graph made with `tg init <name> --prefix <p>`, or given one later with `tg prefix <p>`, numbers its tasks `<p>-01`, `<p>-02`, … (Tom, 27 Nov 2026). The prefix is up to 8 lowercase letters and digits, starting with a letter: `roll`, `memo`, `tg`. Pick one per graph, short and named for the work.
 
 - `tg add <title>`, with one argument, takes the next number: the highest number the graph has taken, plus one. Numbers have two digits and grow to three past 99 (`roll-99`, `roll-100`).
-- `tg add <ID> <title>`, with two, takes the ID given. On a graph with a prefix it must be `<p>-NN`, spelled as `tg` spells it (`roll-07`, not `roll-7` or `ROLL-07`), and above every number taken so far; anything else is refused with the next ID to use instead.
+- `tg add <ID> <title>`, with two, takes the ID given. On a graph with a prefix it must be the next ID, spelled as `tg` spells it (`roll-07`, not `roll-7` or `ROLL-07`); anything else, a number skipped ahead included, is refused with the next ID to use instead.
+- One argument is always the title, even one that looks like an ID: `tg add roll-05` adds the next task titled `roll-05`, and says so on stderr. Take each new ID from the output (`added roll-05`, or `id` under `--json`) before naming it in a `--dep`.
 - Numbers only go up. A removed task's number is never handed out again: the graph keeps the highest number taken in `last_number`.
 - A fix round is a new task with the next number and a dependency on the task it fixes, not a suffix on the reviewed task's ID:
 
@@ -52,6 +53,7 @@ A graph made with `tg init <name> --prefix <p>`, or given one later with `tg pre
   tg add "Fix roll-03 review findings" --dep roll-03          # roll-07
   ```
 
+- A graph with a prefix is saved as format version 2, which a `tg` from before prefixes cannot read: it asks to be upgraded.
 - A prefix cannot change once set: briefs, branches and notes already name the IDs. `tg prefix` with the same prefix again changes nothing. Setting a prefix on a graph that has tasks keeps their IDs and counts on from the highest `<p>-NN` among them, so `roll-04` already in the graph makes the next `roll-05`.
 
 A graph with no prefix works as it always has: every `tg add` names its ID, in any form the ID pattern allows, and `tg add <title>` alone is refused.
@@ -63,7 +65,7 @@ A graph with no prefix works as it always has: every `tg add` names its ID, in a
 | `tg init <name> [--prefix P]` | Create a graph; fails if it exists. `--prefix` numbers its tasks `P-01`, `P-02`, …; see [Task IDs](#task-ids) |
 | `tg prefix <P>` | Number a graph's tasks `P-NN` from now on. Refuses to change a prefix once set; the same prefix again changes nothing |
 | `tg graphs` | List graphs in `$TG_HOME`, with `P-NN` beside each graph that has a prefix |
-| `tg add [ID] <title> [--repo R] [--branch B] [--worktree P] [--owner O] [--dep ID]...` | Add a task in `todo`; fails if the ID exists, a dep is unknown or the task names itself as a dep. One argument is the title, and the task takes the graph's next `P-NN` ID; two are the ID and the title. A graph with a prefix takes only `P-NN` IDs, and one without needs the ID; see [Task IDs](#task-ids). `--worktree` is stored as an absolute path, joined to the current directory with symlinks left as given, whether or not it exists yet |
+| `tg add [ID] <title> [--repo R] [--branch B] [--worktree P] [--owner O] [--dep ID]...` | Add a task in `todo`; fails if the ID exists, a dep is unknown or the task names itself as a dep. One argument is the title, and the task takes the graph's next `P-NN` ID; two are the ID and the title. A graph with a prefix takes only its next `P-NN` ID, and one without needs the ID; see [Task IDs](#task-ids). `--worktree` is stored as an absolute path, joined to the current directory with symlinks left as given, whether or not it exists yet |
 | `tg set <ID> [--state S] [--title T] [--repo R] [--branch B] [--worktree P] [--head SHA] [--pr N] [--owner O] [--clear FIELD]...` | Change only the given fields; `--worktree` is made absolute as for `add`. `--clear` takes `repo`, `branch`, `worktree`, `head`, `pr` or `owner` |
 | `tg dep add <ID> <DEP>` | Make ID wait for DEP. Refuses a cycle and names it: `A -> C -> B -> A`. Adding an existing edge changes nothing |
 | `tg dep rm <ID> <DEP>` | Remove the edge; fails if it is not there |
@@ -115,7 +117,7 @@ Other commands:
 | `blocked` | An array of tasks, each plus `"waiting_on": ["B", "C"]`, every dep holding it, and `"missing": ["C"]`, those of them not in the graph. `waiting_on` is `[]` for a task in `blocked` that no dep holds |
 | `rm` | `{ "removed": <task>, "unlinked": ["IDs that lost an edge"] }` |
 | `graph` | `{ "format": "mermaid", "text": "flowchart TD\n..." }` |
-| `init` | The new graph: `{ "created_at", "decisions": [], "last_number", "name", "prefix", "tasks": [], "version": 1 }`. `prefix` is `null` for a graph without one, and `last_number`, the highest number taken, is `0` with one and `null` without |
+| `init` | The new graph: `{ "created_at", "decisions": [], "last_number", "name", "prefix", "tasks": [], "version" }`, where `version` is 1, or 2 with a prefix. `prefix` is `null` for a graph without one, and `last_number`, the highest number taken, is `0` with one and `null` without |
 | `prefix` | `{ "name": "billing", "next_id": "bill-05", "prefix": "bill" }` |
 | `graphs` | `["billing", "other"]`, names only |
 | `decide`, `rule` | A decision; `decisions` prints an array of them |
