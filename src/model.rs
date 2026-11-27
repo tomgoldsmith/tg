@@ -7,7 +7,11 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::store::Document;
 
+/// The format version of a graph without a prefix, and of a copybook.
 pub const FORMAT_VERSION: u32 = 1;
+/// The format version of a graph with a prefix. An older tg refuses it for its version, asking
+/// to be upgraded, rather than for the fields it does not know.
+pub const PREFIXED_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -250,6 +254,7 @@ impl Graph {
             None => {
                 self.last_number = Some(self.highest_number(prefix));
                 self.prefix = Some(prefix.to_owned());
+                self.version = PREFIXED_VERSION;
                 Ok(true)
             }
         }
@@ -309,13 +314,20 @@ impl Document for Graph {
     const KIND: &'static str = "graph";
     const SUFFIX: &'static str = "";
     const INIT: &'static str = "tg init";
+    const MAX_VERSION: u32 = PREFIXED_VERSION;
 
     fn name(&self) -> &str {
         &self.name
     }
 
-    /// Puts tasks and their deps in ID order.
+    /// Puts tasks and their deps in ID order, and marks a graph with a prefix as version 2, so
+    /// a graph without one keeps version 1 and its bytes.
     fn normalise(&mut self) {
+        self.version = if self.prefix.is_some() {
+            PREFIXED_VERSION
+        } else {
+            FORMAT_VERSION
+        };
         self.tasks.sort_by(|a, b| a.id.cmp(&b.id));
         for task in &mut self.tasks {
             task.deps.sort();

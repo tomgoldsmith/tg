@@ -23,6 +23,7 @@ fn init_with_a_prefix_stores_it_and_prints_it() {
     let graph = env.json(&["init", "g", "--prefix", "roll"]);
     assert_eq!(graph["prefix"], "roll");
     assert_eq!(graph["last_number"], 0);
+    assert_eq!(graph["version"], 2);
     assert_eq!(
         keys(&graph),
         [
@@ -53,6 +54,7 @@ fn init_without_a_prefix_prints_it_as_null_and_leaves_it_out_of_the_file() {
     let graph = env.json(&["init", "g"]);
     assert_eq!(graph["prefix"], json!(null));
     assert_eq!(graph["last_number"], json!(null));
+    assert_eq!(graph["version"], 1);
     assert_eq!(
         keys(&env.file()),
         ["created_at", "decisions", "name", "tasks", "version"]
@@ -165,6 +167,7 @@ fn prefix_sets_one_on_an_existing_graph_counting_past_its_numbered_tasks() {
     );
     assert_eq!(env.file()["prefix"], "roll");
     assert_eq!(env.file()["last_number"], 4);
+    assert_eq!(env.file()["version"], 2);
     assert_eq!(env.json(&["add", "Next"])["id"], "roll-05");
     assert_eq!(env.json(&["show", "FIRM"])["title"], "legacy");
     env.run(&["set", "FIRM", "--state", "done"]);
@@ -294,4 +297,24 @@ fn concurrent_numbered_adds_each_take_their_own_number() {
     }
     let expected: Vec<String> = (1..=20).map(|n| format!("roll-{n:02}")).collect();
     assert_eq!(Env::ids(&env.file()["tasks"]), expected);
+}
+
+#[test]
+fn a_graph_with_a_prefix_is_version_2_and_one_without_stays_version_1() {
+    let env = Env::new();
+    env.run(&["add", "A", "a"]);
+    assert_eq!(env.file()["version"], 1);
+    env.run(&["prefix", "roll"]);
+    let text = std::fs::read_to_string(env.graph_file()).unwrap();
+    assert!(text.starts_with("{\n  \"version\": 2,"), "{text}");
+}
+
+#[test]
+fn a_version_1_file_with_a_prefix_loads_and_saves_as_version_2() {
+    let env = numbered();
+    let mut file = env.file();
+    file["version"] = json!(1);
+    std::fs::write(env.graph_file(), file.to_string()).unwrap();
+    assert_eq!(env.json(&["add", "First"])["id"], "roll-01");
+    assert_eq!(env.file()["version"], 2);
 }

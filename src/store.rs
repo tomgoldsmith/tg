@@ -20,6 +20,8 @@ pub trait Document: Serialize + DeserializeOwned {
     const SUFFIX: &'static str;
     /// The command that creates one, named when a document is missing.
     const INIT: &'static str;
+    /// The newest format version this tg reads; it reads every version from 1 up to it.
+    const MAX_VERSION: u32 = FORMAT_VERSION;
 
     fn name(&self) -> &str;
 
@@ -159,15 +161,16 @@ impl<D: Document> DocStore<D> {
         let bytes = fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
         let not_valid = || format!("{} is not a valid {} file", path.display(), D::KIND);
         let Versioned { version } = serde_json::from_slice(&bytes).with_context(not_valid)?;
-        if version > FORMAT_VERSION {
+        let max = D::MAX_VERSION;
+        if version > max {
             bail!(
-                "{} has format version {version}, written by a newer tg; this tg reads version {FORMAT_VERSION}: upgrade tg",
+                "{} has format version {version}, written by a newer tg; this tg reads version {max}: upgrade tg",
                 path.display()
             );
         }
-        if version != FORMAT_VERSION {
+        if version < FORMAT_VERSION {
             bail!(
-                "{} has format version {version}, and this tg reads version {FORMAT_VERSION}",
+                "{} has format version {version}, and this tg reads version {max}",
                 path.display()
             );
         }
