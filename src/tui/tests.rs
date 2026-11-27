@@ -904,3 +904,16 @@ fn the_status_line_shows_a_note_beside_the_keys() {
         "{status}"
     );
 }
+
+#[test]
+fn the_header_names_the_graph_prefix_only_when_it_has_one() {
+    let header = |graph: Graph| screen(&App::new(graph, "t".into()))[0].clone();
+    let plain = header(diamond());
+    assert!(plain.starts_with(" demo  "), "{plain}");
+    assert!(!plain.contains("-NN"), "{plain}");
+
+    let mut numbered = diamond();
+    numbered.set_prefix("roll").unwrap();
+    let numbered = header(numbered);
+    assert!(numbered.starts_with(" demo roll-NN  "), "{numbered}");
+}
