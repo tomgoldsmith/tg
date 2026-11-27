@@ -160,6 +160,41 @@ fn an_explicit_id_is_accepted_only_when_it_is_the_next() {
 }
 
 #[test]
+fn one_argument_is_always_the_title_even_when_it_looks_like_an_id() {
+    let env = numbered();
+    let out = env
+        .tg()
+        .args(["--json", "add", "roll-05"])
+        .assert()
+        .success()
+        .stderr("tg: took roll-05 as the title; to give the ID, pass a title too\n");
+    let task: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(task["id"], "roll-01");
+    assert_eq!(task["title"], "roll-05");
+    env.tg()
+        .args(["add", "Plain title"])
+        .assert()
+        .success()
+        .stderr("");
+}
+
+#[test]
+fn usage_errors_name_the_title() {
+    let env = numbered();
+    env.tg()
+        .arg("add")
+        .assert()
+        .code(2)
+        .stderr(contains("required arguments were not provided:\n  <TITLE>"));
+    env.tg()
+        .args(["add", "roll-01", "Title", "extra"])
+        .assert()
+        .code(2)
+        .stderr(contains("unexpected argument 'extra' found"))
+        .stderr(contains("Usage: tg add [OPTIONS] [ID] <TITLE>"));
+}
+
+#[test]
 fn an_explicit_id_outside_the_convention_is_refused() {
     let env = numbered();
     env.run(&["add", "First"]);

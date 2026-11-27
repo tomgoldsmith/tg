@@ -236,6 +236,13 @@ impl Graph {
         in_tasks.chain(self.last_number).max().unwrap_or(0)
     }
 
+    /// Whether `id` is written as a task ID under the graph's prefix, `<prefix>-NN`.
+    pub fn is_numbered_id(&self, id: &str) -> bool {
+        self.prefix
+            .as_deref()
+            .is_some_and(|prefix| id_number(prefix, id).is_some())
+    }
+
     /// The number `tg add <title>` would take next under `prefix`; fails once every number
     /// has been taken.
     fn next_number(&self, prefix: &str) -> Result<u64> {

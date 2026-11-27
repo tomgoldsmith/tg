@@ -222,27 +222,29 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
             ))
         }
         Command::Add {
-            words,
+            first,
+            second,
             repo,
             branch,
             worktree,
             owner,
             deps,
         } => {
-            let (id, title) = match <[String; 2]>::try_from(words) {
-                Ok([id, title]) => (Some(id), title),
-                Err(mut words) => (None, words.pop().expect("clap requires a title")),
+            let (id, title) = match second {
+                Some(title) => (Some(first), title),
+                None => (None, first),
             };
             if let Some(id) = &id {
                 validate_name("task ID", id)?;
             }
             let worktree = worktree.map(absolute_worktree).transpose()?;
-            let task = store.update(name, |graph| {
+            let (task, title_looks_like_an_id) = store.update(name, |graph| {
                 if let Some(id) = id.as_deref()
                     && graph.find(id).is_some()
                 {
                     bail!("task {id} already exists in graph {name}");
                 }
+                let title_looks_like_an_id = id.is_none() && graph.is_numbered_id(&title);
                 let id = graph.claim_id(id.as_deref())?;
                 if deps.contains(&id) {
                     bail!(
@@ -261,8 +263,14 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
                 task.deps.sort();
                 task.deps.dedup();
                 graph.tasks.push(task.clone());
-                Ok(task)
+                Ok((task, title_looks_like_an_id))
             })?;
+            if title_looks_like_an_id {
+                eprintln!(
+                    "tg: took {} as the title; to give the ID, pass a title too",
+                    task.title
+                );
+            }
             Ok(Output::new(to_json(&task), format!("added {}", task.id)))
         }
         Command::List { states, repo } => {

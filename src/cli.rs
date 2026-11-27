@@ -31,7 +31,11 @@ pub enum Command {
     },
 
     /// Number a graph's tasks <PREFIX>-01, <PREFIX>-02, …; refused once it has a prefix
-    Prefix { prefix: String },
+    Prefix {
+        /// Up to 8 lowercase letters and digits, starting with a letter, such as roll. Tasks
+        /// already numbered <PREFIX>-NN keep their IDs and the count goes on from the highest
+        prefix: String,
+    },
 
     /// List the graphs in $TG_HOME
     Graphs,
@@ -43,9 +47,12 @@ pub enum Command {
         after_help = "Examples:\n  tg add \"Schema migration\"            # takes the next ID, such as roll-03\n  tg add roll-03 \"Schema migration\"    # the same, ID given\n  tg add A \"Schema migration\"          # a graph with no prefix"
     )]
     Add {
-        /// The ID, when given, then the title
-        #[arg(required = true, num_args = 1..=2, value_names = ["ID", "TITLE"], hide = true)]
-        words: Vec<String>,
+        /// The title; or the ID, when a title follows it
+        #[arg(value_name = "TITLE")]
+        first: String,
+        /// The title, when the first argument is the ID
+        #[arg(hide = true)]
+        second: Option<String>,
         #[arg(long)]
         repo: Option<String>,
         #[arg(long)]
