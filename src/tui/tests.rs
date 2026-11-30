@@ -305,7 +305,7 @@ fn the_decisions_tab_highlights_live_defaults_and_shows_who_ruled() {
         decision("D2", DecisionStatus::LiveDefault, None),
     ];
     let mut app = App::new(graph, "t".into());
-    press(&mut app, &[KeyCode::BackTab]);
+    press(&mut app, &[KeyCode::BackTab, KeyCode::BackTab]);
     assert_eq!(app.tab, Tab::Decisions);
 
     let terminal = terminal(&app);
@@ -531,7 +531,7 @@ fn multi_line_notes_and_decisions_get_a_row_per_line() {
     let first = row(&detail, "first line").expect("first line shown");
     assert_eq!(row(&detail, "second line"), Some(first + 1));
 
-    press(&mut app, &[KeyCode::BackTab]);
+    press(&mut app, &[KeyCode::BackTab, KeyCode::BackTab]);
     let screen = screen(&app);
     let detail = detail_pane(&screen);
     let first = row(&detail, "decided this").expect("decision shown");
@@ -954,4 +954,68 @@ fn the_header_counts_met_criteria_and_says_when_the_graph_is_done() {
     ];
     let done = header(done);
     assert!(done.contains("✓ done, 1/1 criteria met"), "{done}");
+}
+
+fn graph_with_objective() -> Graph {
+    let mut graph = diamond();
+    graph.objective = Some("Customers can pay invoices by card".into());
+    let mut met = criterion("C1", CriterionStatus::Met);
+    met.text = "Card payment works on staging".into();
+    met.closed_by = Some("tom".into());
+    met.closed_at = Some("2026-11-30T10:00:00Z".into());
+    met.note = Some("staging run".into());
+    let mut dropped = criterion("C3", CriterionStatus::Dropped);
+    dropped.closed_by = Some("em".into());
+    dropped.note = Some("out of scope".into());
+    graph.criteria = vec![met, criterion("C2", CriterionStatus::Open), dropped];
+    graph
+}
+
+#[test]
+fn the_objective_tab_comes_last_and_counts_met_criteria_in_its_label() {
+    let mut app = App::new(graph_with_objective(), "t".into());
+    assert!(screen(&app)[1].contains(" Objective (1/2) "));
+    press(&mut app, &[KeyCode::BackTab]);
+    assert_eq!(app.tab, Tab::Objective);
+
+    let mut done = graph_with_objective();
+    done.criteria[1].status = CriterionStatus::Met;
+    assert!(screen(&App::new(done, "t".into()))[1].contains(" Objective ✓ "));
+}
+
+#[test]
+fn the_objective_tab_shows_the_objective_what_is_left_and_each_criterion() {
+    let mut app = App::new(graph_with_objective(), "t".into());
+    press(&mut app, &[KeyCode::BackTab]);
+    let shown = screen(&app).join("\n");
+    assert!(
+        shown.contains("Customers can pay invoices by card"),
+        "{shown}"
+    );
+    assert!(shown.contains("not done: 1 of 2 criteria open"), "{shown}");
+    assert!(
+        shown.contains("C1   met     Card payment works on staging"),
+        "{shown}"
+    );
+    assert!(shown.contains("C3   dropped criterion C3"), "{shown}");
+    assert!(shown.contains("met by      tom"), "{shown}");
+    assert!(shown.contains("evidence    staging run"), "{shown}");
+
+    press(&mut app, &[KeyCode::End]);
+    assert_eq!(app.selected_criterion().map(|c| c.id.as_str()), Some("C3"));
+    let shown = screen(&app).join("\n");
+    assert!(shown.contains("dropped by  em"), "{shown}");
+    assert!(shown.contains("reason      out of scope"), "{shown}");
+}
+
+#[test]
+fn the_objective_tab_says_how_to_start_on_a_graph_without_one() {
+    let mut app = App::new(diamond(), "t".into());
+    press(&mut app, &[KeyCode::BackTab]);
+    let shown = screen(&app).join("\n");
+    assert!(
+        shown.contains("no objective; set one with `tg objective <text>`"),
+        "{shown}"
+    );
+    assert!(shown.contains("no criteria yet"), "{shown}");
 }

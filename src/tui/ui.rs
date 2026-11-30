@@ -4,7 +4,9 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Wrap};
 
-use crate::model::{CriterionStatus, Decision, DecisionStatus, Graph, Note, State, Task};
+use crate::model::{
+    Criterion, CriterionStatus, Decision, DecisionStatus, Graph, Note, State, Task,
+};
 use crate::tui::app::{App, Sort, Tab};
 use crate::tui::{chart_view, copybook_view};
 
@@ -68,6 +70,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
             draw_task_list(frame, list, app);
             draw_task_detail(frame, detail, app);
         }
+        Tab::Objective => draw_objective(frame, body, app),
         Tab::Chart => chart_view::draw_chart(frame, body, app),
         Tab::Decisions => {
             draw_decision_list(frame, list, app);
@@ -97,6 +100,7 @@ fn draw_tabs(frame: &mut Frame, area: Rect, app: &App) {
     for shown in app.tabs() {
         let label = match shown {
             Tab::Tasks => "Tasks".to_owned(),
+            Tab::Objective => objective_label(app.graph()),
             Tab::Chart => "Chart".to_owned(),
             Tab::Decisions => format!("Decisions ({})", app.decisions().len()),
             Tab::Copy => format!(
@@ -215,7 +219,7 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
                 " · j/k move · f state · r ready only · / filter · Esc clear filters · s sort"
             }
             Tab::Chart => " · h/j/k/l move · Enter show in Tasks · d hide done and dropped",
-            Tab::Decisions => " · j/k move",
+            Tab::Objective | Tab::Decisions => " · j/k move",
             Tab::Copy => {
                 " · j/k move · f status · a audience · p pending only · / filter · Esc clear filters · c check"
             }
@@ -284,6 +288,7 @@ fn help_rows(app: &App) -> Vec<(&'static str, String)> {
             .iter()
             .map(|tab| match tab {
                 Tab::Tasks => "tasks",
+                Tab::Objective => "objective",
                 Tab::Chart => "chart",
                 Tab::Decisions => "decisions",
                 Tab::Copy => "copy",
@@ -394,6 +399,146 @@ fn draw_decision_detail(frame: &mut Frame, area: Rect, app: &App) {
         Line::default(),
     ];
     lines.extend(Text::from(decision.text.as_str()).lines);
+    frame.render_widget(
+        Paragraph::new(Text::from(lines))
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        area,
+    );
+}
+
+/// The tab's label: met criteria out of those that count, or done once they are all met.
+fn objective_label(graph: &Graph) -> String {
+    let live = graph.live_criteria().count();
+    let met = graph
+        .live_criteria()
+        .filter(|c| c.status == CriterionStatus::Met)
+        .count();
+    if graph.is_done() {
+        "Objective ✓".to_owned()
+    } else if live == 0 {
+        "Objective".to_owned()
+    } else {
+        format!("Objective ({met}/{live})")
+    }
+}
+
+fn criterion_status_span(status: CriterionStatus) -> Span<'static> {
+    let span = Span::from(status.as_str());
+    match status {
+        CriterionStatus::Open => span,
+        CriterionStatus::Met => span.fg(Color::Green),
+        CriterionStatus::Dropped => span.fg(Color::DarkGray),
+    }
+}
+
+/// The objective and whether the graph is done above, the criteria and their detail below.
+fn draw_objective(frame: &mut Frame, area: Rect, app: &App) {
+    let graph = app.graph();
+    let objective = match &graph.objective {
+        Some(text) => Line::from(text.as_str()),
+        None => Line::from("no objective; set one with `tg objective <text>`").dim(),
+    };
+    let live = graph.live_criteria().count();
+    let open = graph
+        .live_criteria()
+        .filter(|c| c.status == CriterionStatus::Open)
+        .count();
+    let verdict = if graph.is_done() {
+        Line::from("done: every criterion is met").fg(Color::Green)
+    } else if live == 0 {
+        Line::from("not done: no criteria to meet; add one with `tg criterion add <text>`").dim()
+    } else {
+        Line::from(format!("not done: {open} of {live} criteria open")).fg(Color::Yellow)
+    };
+    let inner = area.width.saturating_sub(2).max(1) as usize;
+    let objective_rows = graph
+        .objective
+        .as_deref()
+        .map_or(1, |t| t.chars().count().div_ceil(inner).max(1))
+        .min(4) as u16;
+    let [top, rest] =
+        Layout::vertical([Constraint::Length(objective_rows + 4), Constraint::Min(0)]).areas(area);
+    frame.render_widget(
+        Paragraph::new(Text::from(vec![objective, Line::default(), verdict]))
+            .block(Block::bordered().title(" Objective "))
+            .wrap(Wrap { trim: false }),
+        top,
+    );
+    let [list, detail] = split_body(rest);
+    draw_criterion_list(frame, list, app);
+    draw_criterion_detail(frame, detail, app);
+}
+
+fn criterion_item(criterion: &Criterion) -> ListItem<'_> {
+    let status = criterion_status_span(criterion.status);
+    let pad = " ".repeat(8 - criterion.status.as_str().len());
+    let line = Line::from(vec![
+        Span::from(format!("{:<4} ", criterion.id)),
+        status,
+        Span::from(pad),
+        Span::from(first_line(&criterion.text)),
+    ]);
+    match criterion.status {
+        CriterionStatus::Dropped => ListItem::new(line.dim()),
+        CriterionStatus::Open | CriterionStatus::Met => ListItem::new(line),
+    }
+}
+
+fn draw_criterion_list(frame: &mut Frame, area: Rect, app: &App) {
+    let criteria = app.criteria();
+    let block = Block::bordered().title(format!(" Criteria ({}) ", criteria.len()));
+    if criteria.is_empty() {
+        frame.render_widget(Paragraph::new(" no criteria yet").block(block), area);
+        return;
+    }
+    let list = List::new(criteria.iter().map(criterion_item))
+        .block(block)
+        .highlight_style(Style::new().add_modifier(Modifier::REVERSED));
+    let mut state = ListState::default().with_selected(app.selected_criterion_index());
+    frame.render_stateful_widget(list, area, &mut state);
+}
+
+fn draw_criterion_detail(frame: &mut Frame, area: Rect, app: &App) {
+    let block = Block::bordered().title(" Detail ");
+    let Some(criterion) = app.selected_criterion() else {
+        frame.render_widget(block, area);
+        return;
+    };
+    let mut lines = vec![
+        Line::from(criterion.id.as_str().bold()),
+        Line::default(),
+        field("status", vec![criterion_status_span(criterion.status)]),
+        field("added by", text_or_dash(criterion.by.as_deref())),
+        field("added at", text_or_dash(Some(&criterion.at))),
+    ];
+    match criterion.status {
+        CriterionStatus::Open => {}
+        CriterionStatus::Met => {
+            lines.push(field(
+                "met by",
+                text_or_dash(criterion.closed_by.as_deref()),
+            ));
+            lines.push(field(
+                "met at",
+                text_or_dash(criterion.closed_at.as_deref()),
+            ));
+            lines.push(field("evidence", text_or_dash(criterion.note.as_deref())));
+        }
+        CriterionStatus::Dropped => {
+            lines.push(field(
+                "dropped by",
+                text_or_dash(criterion.closed_by.as_deref()),
+            ));
+            lines.push(field(
+                "dropped at",
+                text_or_dash(criterion.closed_at.as_deref()),
+            ));
+            lines.push(field("reason", text_or_dash(criterion.note.as_deref())));
+        }
+    }
+    lines.push(Line::default());
+    lines.extend(Text::from(criterion.text.as_str()).lines);
     frame.render_widget(
         Paragraph::new(Text::from(lines))
             .block(block)

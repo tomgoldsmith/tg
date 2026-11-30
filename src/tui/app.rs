@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::copy::model::Book;
-use crate::model::{Decision, Graph, State, Task};
+use crate::model::{Criterion, Decision, Graph, State, Task};
 use crate::ops;
 use crate::tui::chart::{self, Chart};
 use crate::tui::copybook::Copybook;
@@ -15,10 +15,11 @@ pub enum Tab {
     Tasks,
     Chart,
     Decisions,
+    Objective,
     Copy,
 }
 
-const GRAPH_TABS: [Tab; 3] = [Tab::Tasks, Tab::Chart, Tab::Decisions];
+const GRAPH_TABS: [Tab; 4] = [Tab::Tasks, Tab::Chart, Tab::Decisions, Tab::Objective];
 
 /// The chart's width before the first draw tells it the real one.
 const DEFAULT_CHART_WIDTH: u16 = 118;
@@ -57,6 +58,7 @@ pub struct App {
     /// The row the chosen task was last shown on; the list shows this row while it is hidden.
     selected_row: usize,
     decision_row: usize,
+    criterion_row: usize,
     pub tab: Tab,
     /// The tabs shown, in the order Tab steps through them.
     tabs: Vec<Tab>,
@@ -88,6 +90,7 @@ impl App {
             selected: None,
             selected_row: 0,
             decision_row: 0,
+            criterion_row: 0,
             tab: Tab::Tasks,
             tabs: GRAPH_TABS.to_vec(),
             copybook: None,
@@ -370,6 +373,26 @@ impl App {
         }
     }
 
+    pub fn criteria(&self) -> &[Criterion] {
+        &self.graph.criteria
+    }
+
+    pub fn selected_criterion_index(&self) -> Option<usize> {
+        let count = self.criteria().len();
+        (count > 0).then(|| self.criterion_row.min(count - 1))
+    }
+
+    pub fn selected_criterion(&self) -> Option<&Criterion> {
+        self.criteria().get(self.selected_criterion_index()?)
+    }
+
+    fn move_criterion_by(&mut self, delta: isize) {
+        if let Some(current) = self.selected_criterion_index() {
+            let last = self.criteria().len() - 1;
+            self.criterion_row = current.saturating_add_signed(delta).min(last);
+        }
+    }
+
     fn cycle_state_filter(&mut self) {
         self.state_filter = match self.state_filter {
             None => Some(STATE_ORDER[0]),
@@ -431,6 +454,7 @@ impl App {
             match self.tab {
                 Tab::Tasks => self.on_tasks_key(key.code),
                 Tab::Chart => self.on_chart_key(key.code),
+                Tab::Objective => self.on_objective_key(key.code),
                 Tab::Decisions => self.on_decisions_key(key.code),
                 Tab::Copy => self.on_copy_key(key.code),
             }
@@ -506,6 +530,20 @@ impl App {
             KeyCode::Char('k') | KeyCode::Up => self.move_decision_by(-1),
             KeyCode::Home => self.decision_row = 0,
             KeyCode::End => self.move_decision_by(isize::MAX),
+            _ => {}
+        }
+        false
+    }
+
+    fn on_objective_key(&mut self, code: KeyCode) -> bool {
+        if let Some(quit) = self.on_common_key(code) {
+            return quit;
+        }
+        match code {
+            KeyCode::Char('j') | KeyCode::Down => self.move_criterion_by(1),
+            KeyCode::Char('k') | KeyCode::Up => self.move_criterion_by(-1),
+            KeyCode::Home => self.criterion_row = 0,
+            KeyCode::End => self.move_criterion_by(isize::MAX),
             _ => {}
         }
         false
