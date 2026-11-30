@@ -15,7 +15,7 @@ with `git rev-parse --show-toplevel`. After that, use `git -C <that path>` and a
 under it for every command and edit.
 
 1. Set up:
-   - Start from the integration branch's head: `git reset --hard <base>`. Then check it with
+   - Start from your slice's branch head: `git reset --hard <base>`. Then check it with
      `git merge-base --is-ancestor <base> HEAD`.
    - Record where you work: `<tg> set <ID> --worktree <path> --branch <branch>`.
 2. Read:

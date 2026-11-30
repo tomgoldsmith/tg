@@ -2,8 +2,9 @@
 name: tg-orchestrate
 description: >
   Run a piece of work through a tg task graph with subagents: agree the objective and its
-  criteria, plan briefed tasks, dispatch them, review and fix each one, merge it, and have you
-  sign the criteria off. Pass a graph name to resume one.
+  criteria, plan briefed tasks and the PRs they ship in, dispatch them, review and fix each
+  task, open the PRs and babysit them until merged, and have you sign the criteria off. Pass a
+  graph name to resume one.
 argument-hint: "[graph]"
 disable-model-invocation: true
 ---
@@ -16,7 +17,8 @@ The graph is the plan and the record: a subagent learns its task from `tg show`,
 session resumes from the graph, not from this conversation.
 
 Read [prompts.md](prompts.md) every time you spawn or message an engineer or reviewer, and
-fill the prompt in from the file, not from memory. It is not reloaded after compaction.
+fill the prompt in from the file, not from memory. It is not reloaded after compaction. PR
+feedback is handled by the workflow [pr-pass.js](pr-pass.js), in this skill's directory.
 
 ## Move fast
 
@@ -96,31 +98,44 @@ Goal: …
 EOF
 ```
 
-Check that each criterion is served by a task, unless it needs no code. Show the plan with
-`tg list` and `tg graph`, and suggest the user watch it in `<tg> view --graph <graph>` in another
-terminal. Don't dispatch until they approve it.
+Then slice the tasks into PRs. This is a judgement call: each slice is one logical change a
+reviewer can take in at once, that is safe to merge on its own, usually a few tasks and a few
+hundred changed lines. Keep tasks that only make sense together in one slice; split what the
+repo's rules want shipped apart, such as a migration and the code that relies on it. A slice
+whose tasks depend on another slice's stacks on it. Record each slice:
+
+```sh
+tg decide "PR slice <n> <name>: <one line on the change>; branch <graph>/<name>; stacks on <slice or default branch>" --by orchestrator --task <ID> --task <ID>
+```
+
+Check that each criterion is served by a task, unless it needs no code. Show the plan and the
+slices with `tg list`, `tg graph` and `tg decisions`, and suggest the user watch it in
+`<tg> view --graph <graph>` in another terminal. Don't dispatch until they approve it.
 
 ## 3. Dispatch
 
-1. **Integration worktree:** create one branch for the graph from the default branch, in a
-   worktree of its own, so the user's checkout is never switched:
-   `git worktree add ../<repo>-<graph> -b <graph> <default branch>`. Every merge happens there.
+1. **Slice worktrees:** give each slice its branch in a worktree of its own, created when its
+   first task is dispatched, so the user's checkout is never switched:
+   `git worktree add ../<repo>-<graph>-<name> -b <graph>/<name> <start>`, where `<start>` is the
+   default branch, or the branch of the slice it stacks on. Tasks merge into their slice's
+   branch.
 2. **For each task `tg ready` lists**, while fewer than 3 engineers are running (or the user's
    limit):
    - `tg set <ID> --state in_progress --owner eng-<ID>`
-   - `tg note <ID> "base <sha>" --by orchestrator`, where `<sha>` is the integration branch's
-     head. The base lives in the graph so a review or a resume can find it.
+   - `tg note <ID> "base <sha>" --by orchestrator`, where `<sha>` is the head of its slice's
+     branch. The base lives in the graph so a review or a resume can find it.
    - Spawn the engineer with the Agent tool: `isolation: "worktree"`, description `eng <ID>`,
      and the engineer prompt. Keep the agent ID: the fix loop messages the same engineer.
 
-   An agent's worktree branches from the remote's default branch, not from the integration
-   branch, which is why the engineer prompt starts by resetting it to `<base>`.
+   An agent's worktree branches from the remote's default branch, not from the slice's branch,
+   which is why the engineer prompt starts by resetting it to `<base>`.
 3. Start the check-in timer if it is not running.
 
 ## 4. Check in every 3 minutes
 
-While any engineer or reviewer is running, keep a 3-minute timer: run `sleep 180` with Bash
-`run_in_background`, and start it again each time it fires. Stop it when nothing is running.
+While any engineer, reviewer or workflow is running, or any PR is open, keep a 3-minute timer:
+run `sleep 180` with Bash `run_in_background`, and start it again each time it fires. Stop it
+when none is.
 
 On each tick:
 
@@ -131,6 +146,7 @@ On each tick:
 3. **A stalled task**, with no new note, commit or changed file for two ticks: message its
    engineer, "Status?". If the next tick still shows nothing, tell the user and propose what
    to do.
+4. Poll each open PR, as in step 6, and put a line per PR in the report.
 
 When an engineer's notification arrives, look at what it left before you act:
 
@@ -151,12 +167,13 @@ waiting on it.** Otherwise `tg ready` hands out work built on code that isn't me
 1. **Review:** spawn a reviewer, never the engineer, with the reviewer prompt, the task, its
    worktree and the range `<base>..<head>`. Keep its agent ID.
 2. **No blocking findings:**
-   1. If the integration branch has moved past `<base>`, message the engineer to rebase onto
-      it. Record the new head with `tg set <ID> --head <sha>`. If the rebase changed logic, not
+   1. If the slice's branch has moved past `<base>`, message the engineer to rebase onto it.
+      Record the new head with `tg set <ID> --head <sha>`. If the rebase changed logic, not
       just context lines, review the new range again.
-   2. `git -C <integration worktree> merge --ff-only <task branch>`
+   2. `git -C <slice worktree> merge --ff-only <task branch>`
    3. `tg set <ID> --state done --head <sha>`, and note any nits on the task.
-   4. Dispatch what `tg ready` now lists.
+   4. Dispatch what `tg ready` now lists. If that was the slice's last task, open its PR, as
+      in step 6.
 3. **Blocking findings,** in this order:
    1. `tg add "Fix <ID> review findings" --dep <ID> --brief-file -`, with a brief that holds
       each blocking finding (severity, file:line, what is wrong, what would fix it), the nits
@@ -174,9 +191,56 @@ waiting on it.** Otherwise `tg ready` hands out work built on code that isn't me
 5. **Fix limit:** after 3 fix tasks in one chain still with blocking findings, set the last
    one `blocked`, note why, and ask the user.
 
-Never push, open a PR or merge into the default branch unless the user asks.
+## 6. Open and babysit the PRs
 
-## 6. Meet the criteria
+You push, open PRs, push fixes and reply to reviewers on your own. Never merge a PR, never push
+to the default branch, and never force-push without `--force-with-lease`.
+
+**Opening a slice's PR**, once all its tasks are done:
+
+1. In the slice's worktree, run once the full checks the repo requires before a push. If they
+   fail, add a fix task for the failure to the slice, and come back when it is merged.
+2. `git -C <slice worktree> push -u origin <graph>/<name>`, then `gh pr create` with the base
+   it stacks on: the default branch, or the lower slice's branch. Write the title and body from
+   the slice's tasks and their briefs, following the repo's PR conventions; for a stacked PR,
+   say which PR it stacks on.
+3. `tg set <ID> --pr <n>` for each task in the slice.
+
+**Polling**, on every tick, for each open PR: `gh pr view <n> --json state,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision`,
+and its unresolved review threads with `gh api graphql` (`reviewThreads` with `isResolved`
+and their comments). Something needs handling when:
+
+- a check has failed and is not already being rerun
+- a review thread is unresolved and its last comment is not ours
+- the PR conflicts with its base
+
+Pending checks need nothing: wait for the next tick.
+
+**Handling a PR:** when it needs handling and no pass is running on it, add a task to record
+the round, then run the workflow:
+
+```sh
+tg add "Address PR #<n> feedback" --dep <the slice's last task>
+tg set <round ID> --state in_progress --owner pr-pass --pr <n>
+```
+
+Call the Workflow tool with `scriptPath: "<this skill's directory>/pr-pass.js"` and `args`:
+`{ pr, repo, branch, base, worktree, tg, task: <round ID>, items }`. Each item is
+`{ id, kind: "check" | "thread" | "conflict", summary, detail }`: for a check, the run's
+name and ID; for a thread, its node ID, path, line and comments; for a conflict, the base.
+It runs in the background; start the next tick's poll as usual.
+
+When it returns, `tg set <round ID> --state done --head <pushed sha>`. Unresolved items go to
+the user in the next check-in, with what the workflow found. If a pass pushed to a slice that
+others stack on, rebase each of them onto it in its worktree
+(`git -C <worktree> rebase <lower branch>`) and push with `--force-with-lease`; a conflict
+there is an item for the next pass.
+
+**When a PR merges**, note it on the slice's tasks. Retarget each PR stacked on it to the
+default branch (`gh pr edit <n> --base <default branch>`), rebase its branch onto the default
+branch, and push. Stop polling a PR once it is merged or closed.
+
+## 7. Meet the criteria
 
 After each merge, check which criteria can now be checked. Run the check the criterion names,
 or have a subagent run it, then show the user the evidence and ask them to sign it off. Only
@@ -192,22 +256,25 @@ Then read `tg status`, in this order:
   the user's approval, as in step 2.
 - **Every criterion is met but tasks remain:** ask the user whether to drop them
   (`tg set <ID> --state dropped`) or finish them.
-- **Done, with no task left:** tell the user, name the integration branch, its worktree and its
-  commits, and ask whether to push it or open a PR.
+- **Done, with no task left:** tell the user, list the PRs and their state, and keep
+  babysitting the open ones until they merge.
 
 ## Resume
 
 Subagents from an earlier session are gone; the graph and the worktrees are not.
 
-1. Read `tg status` and `tg list`, and find the integration worktree with `git worktree list`.
+1. Read `tg status`, `tg list` and `tg decisions` for the slices, and find their worktrees
+   with `git worktree list`. Each task's `pr` field names its open PR.
 2. **A task in `in_progress`:** spawn a new engineer without isolation, since a new worktree
    would start from scratch, using the resume prompt with the worktree and branch from
    `tg show <ID>`.
 3. **A task in `review`:** review `<base>..<head>`, taking the base from its notes.
-4. Carry on from the step each task is at, and start the check-in timer.
+4. **A PR round still `in_progress`:** its workflow is gone. Check what reached the PR, set the
+   round `done` or `dropped`, and poll again.
+5. Carry on from the step each task is at, and start the check-in timer.
 
 ## Ask only what is the user's
 
 Ask the user for: the objective, the criteria, the plan, a dispute the brief doesn't settle, a
-stalled or failing task you can't recover, sign-off, and pushing. Decide everything else
+stalled or failing task you can't recover, PR feedback you can't resolve, and sign-off. Decide everything else
 yourself and say what you decided in the next check-in.
