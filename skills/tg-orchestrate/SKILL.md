@@ -119,42 +119,54 @@ continue, or replan.
 
 ## 4. Review, fix, commit
 
-Every task goes through this loop when its engineer reports it ready for review. No task merges
-without a clean review.
+Every task is committed when its engineer finishes it, then reviewed. Review findings become a
+new fix task, never more work on the reviewed task, so the graph records each task as done
+with its own commit, and each fix round as a task of its own. Code merges into the integration
+branch only once a review comes back clean.
 
-1. **Review:** spawn a new reviewer, never the engineer itself, using the reviewer prompt from
-   prompts.md. Give it the task ID, the engineer's worktree and the base commit. In round 2 and
-   later, also give it the previous round's findings, so it can check each one was fixed.
-2. **Record the round:** `tg --graph <graph> note <ID> "review round <n>: <k> blocking, <m> nits" --by reviewer`.
-3. **Fix:** if there are blocking findings, send them to the engineer with SendMessage, keeping
-   its context. Include nits worth fixing. The engineer fixes them, reruns the tests and
-   reports. Go back to step 1.
+1. **Review:** when an engineer reports a task committed, spawn a new reviewer, never the
+   engineer itself, using the reviewer prompt from prompts.md. Give it the task ID, the
+   engineer's worktree, and the commit range from the task's base to its commit. For a fix
+   task, also give it the findings it was meant to fix.
+2. **Mark the task done:** `tg --graph <graph> set <ID> --state done --head <sha>`, then
+   `tg --graph <graph> note <ID> "review: <k> blocking, <m> nits" --by reviewer`.
+3. **If there are blocking findings, add a fix task** that depends on the reviewed task, with
+   the findings as its brief. Include the nits worth fixing.
+
+   ```sh
+   tg --graph <graph> add "Fix <ID> review findings" --dep <ID> --brief-file - <<'EOF'
+   Goal: fix the review findings on <ID>; <ID>'s brief still holds.
+   Findings: each with severity, file:line, what is wrong and what would fix it.
+   Acceptance: each finding fixed, or answered with a reason; <ID>'s tests and acceptance pass.
+   EOF
+   ```
+
+   Then make every task waiting on `<ID>` wait on the fix task too
+   (`tg dep add <dependent> <fix ID>`), so no task starts from code with known problems. Send
+   the fix task to the same engineer with SendMessage, since it has the context and the
+   worktree, and go back to step 1 when it reports.
 4. **Disagreement:** if the engineer disputes a finding, decide it from the code and the brief,
    or ask the user, and record the outcome with `tg decide`.
-5. **Round limit:** after 3 rounds with blocking findings left, stop that task. Set it to
-   `blocked`, note why, and ask the user.
-6. **Clean review:** message the engineer to commit in its worktree, following the repo's
-   commit conventions, and to report the sha.
-7. **Merge into the integration branch:** use a fast-forward if you can. If the integration
-   branch has moved on, have the engineer rebase onto it and rerun the tests. If the rebase
-   changed logic, not just context lines, run another review round.
-8. **Record it:** `tg --graph <graph> set <ID> --state done --head <sha>`, then dispatch
-   whatever `tg ready` now lists.
+5. **Fix limit:** after 3 fix tasks in one chain with blocking findings left, stop. Set the
+   last fix task to `blocked`, note why, and ask the user.
+6. **Clean review:** merge the engineer's branch into the integration branch, using a
+   fast-forward if you can. If the integration branch has moved on, have the engineer rebase
+   onto it, rerun the tests and report the new sha. If the rebase changed logic, not just
+   context lines, review the rebased commits again.
+7. **Record the merge:** `tg --graph <graph> note <ID> "merged into <branch> at <sha>" --by orchestrator`,
+   then dispatch whatever `tg ready` now lists.
 
 Never push, open a PR or merge into the default branch unless the user asks.
 
 ## 5. Meet the criteria
 
 After each merge, look at which criteria can now be checked. Run the check the criterion names,
-or have a subagent run it. Then show the user the evidence and ask them to sign it off. Record
-it with:
+or have a subagent run it. Then show the user the evidence and ask them to sign it off. Only
+the user signs criteria off: record it only after they say yes, never on your own judgement.
 
 ```sh
 tg --graph <graph> criterion met C<n> --by <user> --evidence "<what showed it>"
 ```
-
-If the user has said you may sign off criteria that a command checks, do that for those ones
-with `--by orchestrator`, and still ask them about the rest.
 
 `tg --graph <graph> status` is the verdict. Act on it:
 
@@ -170,14 +182,16 @@ with `--by orchestrator`, and still ask them about the rest.
 The graph holds the state, and subagents from an earlier session are gone.
 
 1. Read `tg --graph <graph> status` and `tg --graph <graph> list`.
-2. **Each task in `in_progress` or `review`:** check its worktree and branch with
-   `tg show <ID>`, `git -C <worktree> status` and `git -C <worktree> log`. Spawn a new engineer
-   in that worktree. Its prompt says to resume, and names what the notes say was done. For a
-   task in `review`, start a review round.
-3. Carry on from the step each task is at.
+2. **Each task in `in_progress`:** check its worktree and branch with `tg show <ID>`,
+   `git -C <worktree> status` and `git -C <worktree> log`. Spawn a new engineer in that
+   worktree, with a prompt that says to resume.
+3. **Each task in `review`:** its commit is in its worktree, so start a review.
+4. **Done tasks not yet merged:** a task whose notes have no "merged into" line, and that has
+   no fix task left open, still needs merging.
+5. Carry on from the step each task is at.
 
 ## Keep the user posted
 
-Send one line per event: a task dispatched, a review round and its result, a merge, a blocked
+Send one line per event: a task dispatched, a review and its result, a merge, a blocked
 task, a criterion met. Ask the user only for decisions that are theirs: the objective, the
 criteria, the plan, disputes the brief doesn't settle, sign-off, and pushing.

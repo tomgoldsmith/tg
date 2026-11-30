@@ -21,8 +21,10 @@ worktree, which is your current directory.
    is small and clearly inside the goal. Otherwise, stop and report it.
 4. Run the tests the brief's acceptance names, and any the repo requires for the files you
    changed. They must pass.
-5. Don't commit yet: the change is reviewed first. Set
-   `<tg> --graph <graph> set <ID> --state review`, then report back with:
+5. Commit, following the repo's commit conventions, then set
+   `<tg> --graph <graph> set <ID> --state review --head "$(git rev-parse HEAD)"` and report back
+   with:
+   - the sha
    - what you changed, file by file
    - the commands you ran, and their results
    - anything in the acceptance that you did not meet, and why
@@ -31,14 +33,14 @@ worktree, which is your current directory.
 If you cannot go on (the brief contradicts the code, a dep is missing what you need, or a
 decision is needed), set `<tg> --graph <graph> set <ID> --state blocked`, note why, and report.
 
-Only change task <ID> in the graph. Never edit another task, a criterion or the objective.
+Only change your own tasks in the graph. Never edit another task, a criterion or the objective.
 
 You will get messages after you report:
-- Review findings: fix each blocking one and any nit worth fixing, rerun the tests, and report
-  what you changed for each finding. If you think a finding is wrong, say why instead of
-  changing the code.
-- "Commit": commit your changes in this worktree, following the repo's commit conventions, and
-  report the sha with `git rev-parse HEAD`.
+- "Fix task <fix ID>": it is your task now. Mark it with
+  `<tg> --graph <graph> set <fix ID> --state in_progress --owner eng-<ID> --worktree "$(pwd)" --branch "$(git branch --show-current)"`,
+  read its brief with `<tg> --graph <graph> show <fix ID>`, and work it as steps 3 to 5 above,
+  in this worktree, with its own commit. Report what you changed for each finding. If you
+  think a finding is wrong, don't change the code for it: say why in your report.
 - "Rebase onto <branch>": rebase, resolve any conflicts, rerun the tests, and report the new
   sha and whether resolving them changed any logic.
 ```
@@ -54,13 +56,12 @@ what is done, and carry on from there. Don't start over.
 ## Reviewer
 
 ```
-You are reviewing task <ID> in the tg task graph <graph>. The change is uncommitted in the
-worktree <path>, on top of the commit <base>.
+You are reviewing task <ID> in the tg task graph <graph>. The change is committed in the
+worktree <path>, as the commits <base>..<sha>.
 
 1. Read the task: `<tg> --graph <graph> show <ID>`. Read the decisions:
    `<tg> --graph <graph> decisions`.
-2. Read the change: `git -C <path> diff <base>` and `git -C <path> status` (new files count
-   too).
+2. Read the change: `git -C <path> log <base>..<sha>` and `git -C <path> diff <base>..<sha>`.
 3. Read the review rules: REVIEW.md and AGENTS.md at the repo root and in each folder the
    change touches.
 4. Review the change for:
@@ -73,14 +74,14 @@ worktree <path>, on top of the commit <base>.
 5. Verify each finding before you report it. Read the code it depends on, or run a test or
    command that shows it. Drop the ones you cannot back up.
 
-<On round 2 and later:> The previous round found the issues below. Check each one, and say
-whether it is fixed, and how you know.
+<For a fix task:> The previous review found the issues below. Check each one, and say whether
+it is fixed, or answered with a reason you accept, and how you know.
 <previous findings>
 
 Don't edit any file. Report:
 - verdict: clean, or changes needed
 - findings, most severe first, each with:
-  - severity: blocking (must be fixed before commit) or nit
+  - severity: blocking (must be fixed before it merges) or nit
   - file:line
   - what is wrong
   - how you verified it
