@@ -367,7 +367,7 @@ tg copy check SAVE SIZE             # the new wording, found once each
 
 ## Orchestration skill
 
-`skills/tg-orchestrate` is a Claude Code skill that runs a piece of work through a graph. It agrees an objective and its criteria with you, plans tasks with briefs, hands ready tasks to subagents in their own worktrees, reviews and fixes each one before committing it to an integration branch, and asks you to sign criteria off until `tg status` says done. To install it, link it into your skills, then start it with `/tg-orchestrate`:
+`skills/tg-orchestrate` is a Claude Code skill that runs a piece of work through a graph. It agrees an objective and its criteria with you, plans tasks with briefs, and hands ready tasks to subagents in their own worktrees. Each task is committed, then reviewed, and review findings become a fix task of their own. A task merges into an integration branch once its review is clean. The orchestrator checks in every 3 minutes, and asks you to sign the criteria off until `tg status` says done. To install it, link it into your skills, then start it with `/tg-orchestrate`:
 
 ```sh
 ln -s "$PWD/skills/tg-orchestrate" ~/.claude/skills/tg-orchestrate
