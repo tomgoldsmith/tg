@@ -53,6 +53,12 @@ pub enum Command {
         /// The title, when the first argument is the ID
         #[arg(hide = true)]
         second: Option<String>,
+        /// What an agent needs to do the task: goal, context, files, acceptance, out of scope
+        #[arg(long, conflicts_with = "brief_file")]
+        brief: Option<String>,
+        /// Read the brief from a file; - reads it from stdin
+        #[arg(long, value_name = "PATH")]
+        brief_file: Option<String>,
         #[arg(long)]
         repo: Option<String>,
         #[arg(long)]
@@ -144,12 +150,30 @@ pub enum Command {
         by: String,
     },
 
+    /// Set what the graph's work is for, replacing any objective it has
+    Objective { text: String },
+
+    /// Add, sign off, drop or reopen the criteria that say the objective is met
+    Criterion {
+        #[command(subcommand)]
+        action: CriterionAction,
+    },
+
+    /// The objective, its criteria and whether the graph is done
+    Status,
+
     /// Browse a graph, a copybook or both in a read-only terminal viewer that reloads as the files change
     View {
         /// Copybook to show in a Copy tab; stored at $TG_HOME/<book>.copy.json. Defaults to
         /// TG_BOOK, which is skipped with a note when it names no book
         #[arg(long)]
         book: Option<String>,
+    },
+
+    /// Install the tg-orchestrate Claude Code skill that ships with this tg
+    Skill {
+        #[command(subcommand)]
+        action: SkillAction,
     },
 
     /// Stage changes to user-facing wording in a per-project copybook
@@ -333,6 +357,12 @@ pub struct Changes {
     pub state: Option<State>,
     #[arg(long)]
     pub title: Option<String>,
+    /// Replace the brief
+    #[arg(long, conflicts_with = "brief_file")]
+    pub brief: Option<String>,
+    /// Replace the brief with a file's contents; - reads it from stdin
+    #[arg(long, value_name = "PATH")]
+    pub brief_file: Option<String>,
     #[arg(long)]
     pub repo: Option<String>,
     #[arg(long)]
@@ -351,6 +381,52 @@ pub struct Changes {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum SkillAction {
+    /// Write the skill to <DIR>/tg-orchestrate
+    Install {
+        /// Skills directory; defaults to $CLAUDE_CONFIG_DIR/skills, else ~/.claude/skills
+        #[arg(long, value_name = "DIR")]
+        dir: Option<String>,
+        /// Replace what is already there
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CriterionAction {
+    /// Add a criterion, numbered C1, C2, …
+    Add {
+        text: String,
+        /// Who added it
+        #[arg(long)]
+        by: Option<String>,
+    },
+    /// Sign a criterion off as met
+    Met {
+        id: String,
+        /// Who signed it off
+        #[arg(long)]
+        by: String,
+        /// What shows it is met, such as a PR, a test run or a check on staging
+        #[arg(long)]
+        evidence: Option<String>,
+    },
+    /// Stop a criterion counting towards done; it keeps its ID
+    Drop {
+        id: String,
+        /// Who dropped it
+        #[arg(long)]
+        by: String,
+        /// Why it no longer counts
+        #[arg(long)]
+        reason: String,
+    },
+    /// Take a met or dropped criterion back to open
+    Reopen { id: String },
+}
+
+#[derive(Debug, Subcommand)]
 pub enum DepAction {
     /// Make ID wait for DEP; refuses a cycle
     Add { id: String, dep: String },
@@ -360,6 +436,7 @@ pub enum DepAction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Field {
+    Brief,
     Repo,
     Branch,
     Worktree,
@@ -371,6 +448,7 @@ pub enum Field {
 impl Field {
     pub fn as_str(self) -> &'static str {
         match self {
+            Field::Brief => "brief",
             Field::Repo => "repo",
             Field::Branch => "branch",
             Field::Worktree => "worktree",

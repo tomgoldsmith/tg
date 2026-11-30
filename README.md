@@ -22,6 +22,9 @@ Every change takes an exclusive lock on `<graph>.lock`, writes `.<graph>.json.tm
 ```sh
 export TG_GRAPH=billing
 tg init billing --prefix bill
+tg objective "Customers can pay invoices by card"
+tg criterion add "Card payment works end to end on staging"   # C1
+tg criterion add "Refunds reconcile in the finance export"    # C2
 tg add "Schema migration" --repo api                         # bill-01
 tg add "API endpoint" --repo api --dep bill-01               # bill-02
 tg add "CMS screen" --repo web --dep bill-01                 # bill-03
@@ -36,8 +39,24 @@ tg set bill-01 --state done
 tg ready                                   # bill-02, bill-03 and bill-05
 tg blocked                                 # bill-04, waiting on bill-02 and bill-03
 tg rule D1 --by tom
+tg criterion met C1 --by tom --evidence "staging run, 30 Nov"
+tg status                                  # not done: 1 of 2 criteria open
 tg graph > billing.mmd
 ```
+
+## Objective
+
+A graph can say what its work is for, and how you will know it is done. `tg objective <text>` sets the objective, and each criterion added with `tg criterion add` is one thing that has to be true: C1, C2, …, in the order they are added.
+
+Each criterion is `open`, `met` or `dropped`. A person signs one off with `tg criterion met <C> --by WHO`, and `--evidence` records what shows it, such as a PR, a test run or a check on staging. `tg criterion drop <C> --by WHO --reason WHY` takes one out of the count without losing it, so its ID is never handed out again. `tg criterion reopen` takes a met or dropped criterion back to open.
+
+The graph is done when at least one criterion still counts and every one that does is met. Tasks do not decide it: finishing every task does not meet a criterion, and a graph can be done with tasks left over. `tg status` shows the objective, the criteria and whether the graph is done, and counts the unfinished tasks beside it. The viewer's header shows how many criteria are met, and its Objective tab shows each one.
+
+A graph with an objective or a criterion is saved as format version 3, which a `tg` from before objectives cannot read: it asks to be upgraded. A graph without either keeps version 1 or 2 and its bytes.
+
+## Briefs
+
+A task's brief is what an agent needs to do it without asking: the goal, the context, the files to start from, how to know it is finished and what is out of scope. `tg add` and `tg set` take it as `--brief TEXT`, or from a file with `--brief-file PATH`, where `-` reads stdin, so a long brief can come from a heredoc. `tg show` prints it in full and the viewer shows it in the task's detail. A graph with a brief is saved as format version 3, as one with an [objective](#objective) is.
 
 ## Task IDs
 
@@ -65,8 +84,8 @@ A graph with no prefix works as it always has: every `tg add` names its ID, in a
 | `tg init <name> [--prefix P]` | Create a graph; fails if it exists. `--prefix` numbers its tasks `P-01`, `P-02`, …; see [Task IDs](#task-ids) |
 | `tg prefix <P>` | Number a graph's tasks `P-NN` from now on. Refuses to change a prefix once set; the same prefix again changes nothing |
 | `tg graphs` | List graphs in `$TG_HOME`, with `P-NN` beside each graph that has a prefix |
-| `tg add [ID] <title> [--repo R] [--branch B] [--worktree P] [--owner O] [--dep ID]...` | Add a task in `todo`; fails if the ID exists, a dep is unknown or the task names itself as a dep. One argument is the title, and the task takes the graph's next `P-NN` ID; two are the ID and the title. A graph with a prefix takes only its next `P-NN` ID, and one without needs the ID; see [Task IDs](#task-ids). `--worktree` is stored as an absolute path, joined to the current directory with symlinks left as given, whether or not it exists yet |
-| `tg set <ID> [--state S] [--title T] [--repo R] [--branch B] [--worktree P] [--head SHA] [--pr N] [--owner O] [--clear FIELD]...` | Change only the given fields; `--worktree` is made absolute as for `add`. `--clear` takes `repo`, `branch`, `worktree`, `head`, `pr` or `owner` |
+| `tg add [ID] <title> [--brief TEXT \| --brief-file PATH] [--repo R] [--branch B] [--worktree P] [--owner O] [--dep ID]...` | Add a task in `todo`; fails if the ID exists, a dep is unknown or the task names itself as a dep. One argument is the title, and the task takes the graph's next `P-NN` ID; two are the ID and the title. A graph with a prefix takes only its next `P-NN` ID, and one without needs the ID; see [Task IDs](#task-ids). `--worktree` is stored as an absolute path, joined to the current directory with symlinks left as given, whether or not it exists yet |
+| `tg set <ID> [--state S] [--title T] [--brief TEXT \| --brief-file PATH] [--repo R] [--branch B] [--worktree P] [--head SHA] [--pr N] [--owner O] [--clear FIELD]...` | Change only the given fields; `--worktree` is made absolute as for `add`. `--clear` takes `brief`, `repo`, `branch`, `worktree`, `head`, `pr` or `owner` |
 | `tg dep add <ID> <DEP>` | Make ID wait for DEP. Refuses a cycle and names it: `A -> C -> B -> A`. Adding an existing edge changes nothing |
 | `tg dep rm <ID> <DEP>` | Remove the edge; fails if it is not there |
 | `tg rm <ID> [--force]` | Remove a task. Refuses while others depend on it; `--force` also removes those edges |
@@ -79,6 +98,13 @@ A graph with no prefix works as it always has: every `tg add` names its ID, in a
 | `tg decide <text> --by WHO [--default] [--task ID]...` | Record decision D1, D2…; `--default` makes it a live default |
 | `tg decisions` | List decisions |
 | `tg rule <DID> --by WHO` | Turn a live default into a ruling |
+| `tg objective <text>` | Set what the graph's work is for, replacing any objective it has; see [Objective](#objective) |
+| `tg criterion add <text> [--by WHO]` | Add a criterion C1, C2…, open |
+| `tg criterion met <C> --by WHO [--evidence TEXT]` | Sign an open criterion off as met |
+| `tg criterion drop <C> --by WHO --reason TEXT` | Stop a criterion counting towards done; it keeps its ID |
+| `tg criterion reopen <C>` | Take a met or dropped criterion back to open |
+| `tg status` | The objective, its criteria, whether the graph is done, and how many tasks are unfinished |
+| `tg skill install [--dir DIR] [--force]` | Install the tg-orchestrate Claude Code skill that ships with this tg; see [Orchestration skill](#orchestration-skill). Refuses to replace an installed copy without `--force` |
 | `tg view` | Browse the graph, a copybook or both in a read-only terminal viewer that reloads as the files change; see [Viewer](#viewer). Refuses `--json` |
 
 States: `todo`, `in_progress`, `review`, `blocked`, `done`, `dropped`. A `done` or `dropped` dep no longer holds anything up.
@@ -94,6 +120,7 @@ A task, printed by `add` (with the ID it took), `set`, `note`, `dep add`, `dep r
 ```json
 {
   "branch": "feat/a",
+  "brief": "Goal: …\nAcceptance: …",
   "created_at": "2026-11-26T15:06:04Z",
   "deps": ["A"],
   "head": "1a2b3c4",
@@ -117,10 +144,12 @@ Other commands:
 | `blocked` | An array of tasks, each plus `"waiting_on": ["B", "C"]`, every dep holding it, and `"missing": ["C"]`, those of them not in the graph. `waiting_on` is `[]` for a task in `blocked` that no dep holds |
 | `rm` | `{ "removed": <task>, "unlinked": ["IDs that lost an edge"] }` |
 | `graph` | `{ "format": "mermaid", "text": "flowchart TD\n..." }` |
-| `init` | The new graph: `{ "created_at", "decisions": [], "last_number", "name", "prefix", "tasks": [], "version" }`, where `version` is 1, or 2 with a prefix. `prefix` is `null` for a graph without one, and `last_number`, the highest number taken, is `0` with one and `null` without |
+| `init` | The new graph: `{ "created_at", "criteria": [], "decisions": [], "last_number", "name", "objective": null, "prefix", "tasks": [], "version" }`, where `version` is 1, or 2 with a prefix. `prefix` is `null` for a graph without one, and `last_number`, the highest number taken, is `0` with one and `null` without |
 | `prefix` | `{ "name": "billing", "next_id": "bill-05", "prefix": "bill" }` |
 | `graphs` | `["billing", "other"]`, names only |
 | `decide`, `rule` | A decision; `decisions` prints an array of them |
+| `criterion add`, `met`, `drop`, `reopen` | A criterion |
+| `status`, `objective` | `{ "criteria": [<criterion>], "done": false, "name": "billing", "objective": "…", "open": ["C2"], "tasks": { "todo": 1, "in_progress": 0, "review": 0, "blocked": 0, "done": 3, "dropped": 0, "unfinished": 1 } }`, where `open` lists the open criteria and `objective` is `null` when unset |
 
 A decision:
 
@@ -139,18 +168,35 @@ A decision:
 
 `status` is `ruled` or `live-default`. `ruled_by` and `ruled_at` are `null` until `tg rule` turns a live default into a ruling; a decision recorded without `--default` is ruled from the start and keeps them `null`.
 
+A criterion:
+
+```json
+{
+  "at": "2026-11-30T09:00:00Z",
+  "by": "em",
+  "closed_at": "2026-11-30T10:00:00Z",
+  "closed_by": "tom",
+  "id": "C1",
+  "note": "staging run, 30 Nov",
+  "status": "met",
+  "text": "Card payment works end to end on staging"
+}
+```
+
+`status` is `open`, `met` or `dropped`. `closed_at` and `closed_by` say when and by whom it was met or dropped, and `note` holds the evidence or the reason; all three are `null` while it is open.
+
 Errors go to stderr with exit status 1 (2 for a usage error). With `--json`, stderr carries only `{"error": "..."}`.
 
 ## Viewer
 
-`tg view` opens a read-only terminal viewer on the graph from `--graph` or `TG_GRAPH`, the [copybook](#copybook) from `--book` or `TG_BOOK`, or both. With no graph and no `--book`, you pick a graph from the ones in `$TG_HOME` first, and a book from `TG_BOOK` is shown beside it. `--book` naming no book is an error; `TG_BOOK` naming no book is not, since it is often set for the copy commands: the viewer opens without a Copy tab and says `TG_BOOK names no book <name>` in the status line. A graph gets the Tasks, Chart and Decisions tabs and a book gets a Copy tab; with only a book, Copy is the only tab. It never writes the graph or the book. It re-reads each file whenever it changes, keeps the selection on the same task or entry and shows the time of the last reload in the header, beside the graph's name and its `P-NN` numbering when it has a prefix. If a read fails, it keeps showing the last good read and puts the error in the status line.
+`tg view` opens a read-only terminal viewer on the graph from `--graph` or `TG_GRAPH`, the [copybook](#copybook) from `--book` or `TG_BOOK`, or both. With no graph and no `--book`, you pick a graph from the ones in `$TG_HOME` first, and a book from `TG_BOOK` is shown beside it. `--book` naming no book is an error; `TG_BOOK` naming no book is not, since it is often set for the copy commands: the viewer opens without a Copy tab and says `TG_BOOK names no book <name>` in the status line. A graph gets the Tasks, Chart, Decisions and Objective tabs and a book gets a Copy tab; with only a book, Copy is the only tab. It never writes the graph or the book. It re-reads each file whenever it changes, keeps the selection on the same task or entry and shows the time of the last reload in the header, beside the graph's name and its `P-NN` numbering when it has a prefix. If a read fails, it keeps showing the last good read and puts the error in the status line.
 
 ```sh
 tg view --graph billing
 tg view --graph billing --book web
 ```
 
-The Tasks tab lists tasks with every dep before the tasks that wait for it; `●` marks the tasks `tg ready` would list. The detail pane shows every field, deps and dependents with their states, and notes newest first. The Decisions tab lists decisions with live defaults highlighted, and who ruled and when. Below 100 columns the list sits above the detail.
+The Tasks tab lists tasks with every dep before the tasks that wait for it; `●` marks the tasks `tg ready` would list. The detail pane shows every field, deps and dependents with their states, and notes newest first. The Decisions tab lists decisions with live defaults highlighted, and who ruled and when. The Objective tab shows the objective and whether the graph is done above the criteria; the detail pane shows who added the selected criterion, who signed it off or dropped it and when, and the evidence or reason. Its label counts the met criteria, `Objective (1/2)`, and shows `Objective ✓` once the graph is done. Below 100 columns the list sits above the detail.
 
 The Copy tab lists entries in ID order with their status (draft dim, proposed yellow, approved green, kept blue, applied grey), audience, kind and current text; the header counts entries per status and how many are pending apply (approved). The detail pane shows the file, kind, audience and task, who approved or kept it, the applied sha, the last check, the current text in full, and below it the approved proposal, or the latest one while none is approved, with the words that differ highlighted. Then every proposal newest first, and the notes. `c` looks for the selected entry's text in its file, as `tg copy check` does: the same matching, and the same [files root](#where-books-live), `TG_COPY_ROOT`, else the same place in the worktree `tg view` was started in when it belongs to the book's repo, else the book's root. The viewer has no `--root`. The check line names the root it read, as in `found (line 3) in ~/src/web-copy`, and stays until a reload changes that entry; the viewer never runs a check on its own, because it reads project files. Below 100 columns the list sits above the detail.
 
@@ -319,3 +365,14 @@ tg copy applied SIZE --sha 1a2b3c4
 tg copy pending                     # no approved entries
 tg copy check SAVE SIZE             # the new wording, found once each
 ```
+
+## Orchestration skill
+
+`skills/tg-orchestrate` is a Claude Code skill that runs a piece of work through a graph. It agrees an objective and its criteria with you, plans tasks with briefs, and hands ready tasks to subagents in their own worktrees. Each task is committed, then reviewed, and review findings become a fix task of their own. Tasks are grouped into PR slices, and a task merges into its slice's branch once its review is clean. When a slice is complete, the orchestrator opens its PR, stacked on the slice it depends on, and babysits it until it is merged, running the `pr-pass.js` workflow to fix failing checks, answer review comments and resolve conflicts. It checks in every 3 minutes, never merges a PR, and asks you to sign the criteria off until `tg status` says done. It ships inside tg, so the skill always matches the tg you have. Install it, then start it in Claude Code with `/tg-orchestrate`, or `/tg-orchestrate <graph>` to resume a graph:
+
+```sh
+tg skill install              # writes ~/.claude/skills/tg-orchestrate ($CLAUDE_CONFIG_DIR/skills when set)
+tg skill install --force      # after upgrading tg, to replace the installed copy
+```
+
+To work on the skill itself, link the repo's copy instead, so your edits take effect at once: `ln -s "$PWD/skills/tg-orchestrate" ~/.claude/skills/tg-orchestrate`.

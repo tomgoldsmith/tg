@@ -41,6 +41,11 @@ impl Env {
         serde_json::from_slice(&out.get_output().stdout).expect("stdout is JSON")
     }
 
+    pub fn stdout(&self, args: &[&str]) -> String {
+        let out = self.tg().args(args).assert().success();
+        String::from_utf8(out.get_output().stdout.clone()).expect("utf-8 stdout")
+    }
+
     pub fn fails(&self, args: &[&str]) -> String {
         let out = self.tg().args(args).assert().failure();
         String::from_utf8(out.get_output().stderr.clone()).expect("utf-8 stderr")

@@ -114,17 +114,20 @@ fn tab_row(app: &App) -> String {
 }
 
 #[test]
-fn a_graph_alone_has_no_copy_tab_and_tab_steps_through_its_three() {
+fn a_graph_alone_has_no_copy_tab_and_tab_steps_through_its_four() {
     let mut app = App::new(Graph::new("g"), "t".into());
     let row = tab_row(&app);
     assert!(row.contains(" Tasks ") && row.contains(" Decisions (0) "));
     assert!(!row.contains("Copy"), "{row}");
     let mut seen = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..4 {
         press(&mut app, &[KeyCode::Tab]);
         seen.push(app.tab);
     }
-    assert_eq!(seen, [Tab::Chart, Tab::Decisions, Tab::Tasks]);
+    assert_eq!(
+        seen,
+        [Tab::Chart, Tab::Decisions, Tab::Objective, Tab::Tasks]
+    );
 }
 
 #[test]
@@ -133,7 +136,7 @@ fn a_book_alone_shows_only_the_copy_tab() {
     assert_eq!(app.tab, Tab::Copy);
     let row = tab_row(&app);
     assert!(row.contains(" Copy (4) "), "{row}");
-    for graph_tab in ["Tasks", "Chart", "Decisions"] {
+    for graph_tab in ["Tasks", "Chart", "Decisions", "Objective"] {
         assert!(!row.contains(graph_tab), "{row}");
     }
     press(&mut app, &[KeyCode::Tab]);
@@ -147,7 +150,7 @@ fn a_book_alone_shows_only_the_copy_tab() {
 }
 
 #[test]
-fn a_graph_and_a_book_show_all_four_tabs_with_copy_last() {
+fn a_graph_and_a_book_show_all_five_tabs_with_copy_last() {
     let mut app = App::new(Graph::new("g"), "t".into()).with_book(book("/r"));
     let row = tab_row(&app);
     let at = |label: &str| {
@@ -155,7 +158,7 @@ fn a_graph_and_a_book_show_all_four_tabs_with_copy_last() {
             .unwrap_or_else(|| panic!("{label} not in {row}"))
     };
     assert!(at(" Tasks ") < at(" Chart ") && at(" Chart ") < at(" Decisions (0) "));
-    assert!(at(" Decisions (0) ") < at(" Copy (4) "));
+    assert!(at(" Decisions (0) ") < at(" Objective ") && at(" Objective ") < at(" Copy (4) "));
     press(&mut app, &[KeyCode::BackTab]);
     assert_eq!(app.tab, Tab::Copy);
     assert!(screen(&app)[0].contains("pending apply 1"));
@@ -525,7 +528,7 @@ fn the_help_lists_copy_keys_only_with_a_book_and_chart_keys_only_with_a_graph() 
     assert!(!text.contains("audience filter"));
     assert!(text.contains("chart: move along a row"));
     let text = help(&mut App::new(Graph::new("g"), "t".into()).with_book(book("/r")));
-    assert!(text.contains("next tab: tasks, chart, decisions, copy"));
+    assert!(text.contains("next tab: tasks, chart, decisions, objective, copy"));
 }
 
 #[test]

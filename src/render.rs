@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use crate::model::{Decision, Graph, Task};
+use crate::model::{Decision, Graph, Progress, Task};
 use crate::ops::Hold;
 
 const TITLE_WIDTH: usize = 48;
@@ -156,6 +156,12 @@ pub fn task_detail(graph: &Graph, task: &Task) -> String {
     );
     field("created", Some(task.created_at.clone()));
     field("updated", Some(task.updated_at.clone()));
+    if let Some(brief) = &task.brief {
+        out.push_str("  brief\n");
+        for line in brief.lines() {
+            let _ = writeln!(out, "    {line}");
+        }
+    }
     if !task.notes.is_empty() {
         out.push_str("  notes\n");
         for note in &task.notes {
@@ -168,5 +174,59 @@ pub fn task_detail(graph: &Graph, task: &Task) -> String {
         }
     }
     out.pop();
+    out
+}
+
+pub const NO_OBJECTIVE: &str = "no objective; set one with `tg objective <text>`";
+
+/// Whether the graph is done, and if not, what is left.
+pub fn verdict(progress: Progress) -> String {
+    if progress.is_done() {
+        "done: every criterion is met".to_owned()
+    } else if progress.live == 0 {
+        "not done: no criteria to meet; add one with `tg criterion add <text>`".to_owned()
+    } else {
+        format!(
+            "not done: {} of {} criteria open",
+            progress.open(),
+            progress.live
+        )
+    }
+}
+
+/// The objective, one line per criterion, and a last line that says whether the graph is done.
+pub fn status(graph: &Graph) -> String {
+    let mut out = match &graph.objective {
+        Some(objective) => format!("{}: {}\n", graph.name, one_line(objective)),
+        None => format!("{}: {NO_OBJECTIVE}\n", graph.name),
+    };
+    if !graph.criteria.is_empty() {
+        let rows: Vec<Vec<String>> = graph
+            .criteria
+            .iter()
+            .map(|c| {
+                let closed = match (&c.closed_by, &c.note) {
+                    (Some(by), Some(note)) => format!("{}: {}", one_line(by), one_line(note)),
+                    (Some(by), None) => one_line(by),
+                    (None, _) => String::new(),
+                };
+                vec![
+                    c.id.clone(),
+                    c.status.as_str().to_owned(),
+                    one_line(&c.text),
+                    closed,
+                ]
+            })
+            .collect();
+        for line in table(&["ID", "STATUS", "CRITERION", "SIGNED OFF"], &rows).lines() {
+            let _ = writeln!(out, "  {line}");
+        }
+    }
+    let tasks = match graph.unfinished_count() {
+        0 => String::new(),
+        1 => "; 1 task unfinished".to_owned(),
+        n => format!("; {n} tasks unfinished"),
+    };
+    let _ = write!(out, "{}{tasks}", verdict(graph.progress()));
     out
 }

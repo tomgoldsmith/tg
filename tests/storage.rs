@@ -267,12 +267,12 @@ fn a_relative_tg_home_is_refused() {
 fn a_file_from_a_newer_tg_is_refused_for_its_version() {
     let env = Env::new();
     let mut file = env.file();
-    file["version"] = serde_json::json!(3);
+    file["version"] = serde_json::json!(4);
     file["labels"] = serde_json::json!([]);
     std::fs::write(env.graph_file(), file.to_string()).unwrap();
     let err = env.fails(&["list"]);
     assert!(
-        err.contains("format version 3, written by a newer tg; this tg reads version 2"),
+        err.contains("format version 4, written by a newer tg; this tg reads version 3"),
         "{err}"
     );
 }

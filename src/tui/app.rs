@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::copy::model::Book;
-use crate::model::{Decision, Graph, State, Task};
+use crate::model::{Criterion, Decision, Graph, State, Task};
 use crate::ops;
 use crate::tui::chart::{self, Chart};
 use crate::tui::copybook::Copybook;
@@ -15,10 +15,11 @@ pub enum Tab {
     Tasks,
     Chart,
     Decisions,
+    Objective,
     Copy,
 }
 
-const GRAPH_TABS: [Tab; 3] = [Tab::Tasks, Tab::Chart, Tab::Decisions];
+const GRAPH_TABS: [Tab; 4] = [Tab::Tasks, Tab::Chart, Tab::Decisions, Tab::Objective];
 
 /// The chart's width before the first draw tells it the real one.
 const DEFAULT_CHART_WIDTH: u16 = 118;
@@ -46,6 +47,31 @@ fn state_rank(state: State) -> usize {
         .expect("every state is in STATE_ORDER")
 }
 
+/// The selected row of a list whose length can change under it, as a reload does.
+#[derive(Debug, Default)]
+struct ListCursor {
+    row: usize,
+}
+
+impl ListCursor {
+    fn index(&self, len: usize) -> Option<usize> {
+        (len > 0).then(|| self.row.min(len - 1))
+    }
+
+    fn on_key(&mut self, code: KeyCode, len: usize) {
+        let Some(current) = self.index(len) else {
+            return;
+        };
+        self.row = match code {
+            KeyCode::Char('j') | KeyCode::Down => (current + 1).min(len - 1),
+            KeyCode::Char('k') | KeyCode::Up => current.saturating_sub(1),
+            KeyCode::Home => 0,
+            KeyCode::End => len - 1,
+            _ => current,
+        };
+    }
+}
+
 /// Everything the viewer shows, apart from the terminal itself.
 pub struct App {
     /// Empty, and on no tab, when the viewer opened on a book alone.
@@ -56,7 +82,8 @@ pub struct App {
     selected: Option<String>,
     /// The row the chosen task was last shown on; the list shows this row while it is hidden.
     selected_row: usize,
-    decision_row: usize,
+    decision_cursor: ListCursor,
+    criterion_cursor: ListCursor,
     pub tab: Tab,
     /// The tabs shown, in the order Tab steps through them.
     tabs: Vec<Tab>,
@@ -87,7 +114,8 @@ impl App {
             ready: BTreeSet::new(),
             selected: None,
             selected_row: 0,
-            decision_row: 0,
+            decision_cursor: ListCursor::default(),
+            criterion_cursor: ListCursor::default(),
             tab: Tab::Tasks,
             tabs: GRAPH_TABS.to_vec(),
             copybook: None,
@@ -355,19 +383,23 @@ impl App {
     }
 
     pub fn selected_decision_index(&self) -> Option<usize> {
-        let count = self.decisions().len();
-        (count > 0).then(|| self.decision_row.min(count - 1))
+        self.decision_cursor.index(self.decisions().len())
     }
 
     pub fn selected_decision(&self) -> Option<&Decision> {
         self.decisions().get(self.selected_decision_index()?)
     }
 
-    fn move_decision_by(&mut self, delta: isize) {
-        if let Some(current) = self.selected_decision_index() {
-            let last = self.decisions().len() - 1;
-            self.decision_row = current.saturating_add_signed(delta).min(last);
-        }
+    pub fn criteria(&self) -> &[Criterion] {
+        &self.graph.criteria
+    }
+
+    pub fn selected_criterion_index(&self) -> Option<usize> {
+        self.criterion_cursor.index(self.criteria().len())
+    }
+
+    pub fn selected_criterion(&self) -> Option<&Criterion> {
+        self.criteria().get(self.selected_criterion_index()?)
     }
 
     fn cycle_state_filter(&mut self) {
@@ -431,7 +463,8 @@ impl App {
             match self.tab {
                 Tab::Tasks => self.on_tasks_key(key.code),
                 Tab::Chart => self.on_chart_key(key.code),
-                Tab::Decisions => self.on_decisions_key(key.code),
+                Tab::Objective => self.on_list_key(key.code, Tab::Objective),
+                Tab::Decisions => self.on_list_key(key.code, Tab::Decisions),
                 Tab::Copy => self.on_copy_key(key.code),
             }
         };
@@ -497,16 +530,21 @@ impl App {
         false
     }
 
-    fn on_decisions_key(&mut self, code: KeyCode) -> bool {
+    /// Keys for the tabs that are a plain list with a detail pane.
+    fn on_list_key(&mut self, code: KeyCode, tab: Tab) -> bool {
         if let Some(quit) = self.on_common_key(code) {
             return quit;
         }
-        match code {
-            KeyCode::Char('j') | KeyCode::Down => self.move_decision_by(1),
-            KeyCode::Char('k') | KeyCode::Up => self.move_decision_by(-1),
-            KeyCode::Home => self.decision_row = 0,
-            KeyCode::End => self.move_decision_by(isize::MAX),
-            _ => {}
+        match tab {
+            Tab::Decisions => {
+                let len = self.graph.decisions.len();
+                self.decision_cursor.on_key(code, len);
+            }
+            Tab::Objective => {
+                let len = self.graph.criteria.len();
+                self.criterion_cursor.on_key(code, len);
+            }
+            Tab::Tasks | Tab::Chart | Tab::Copy => unreachable!("not a plain list"),
         }
         false
     }

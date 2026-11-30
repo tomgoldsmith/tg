@@ -28,9 +28,11 @@ fn init_with_a_prefix_stores_it_and_prints_it() {
         keys(&graph),
         [
             "created_at",
+            "criteria",
             "decisions",
             "last_number",
             "name",
+            "objective",
             "prefix",
             "tasks",
             "version"
