@@ -1,7 +1,5 @@
 mod common;
 
-use std::io::Write;
-
 use common::Env;
 use serde_json::json;
 
@@ -15,8 +13,7 @@ fn add_stores_a_brief_and_show_prints_it_in_full() {
     assert_eq!(added["brief"], BRIEF);
     assert_eq!(env.file()["tasks"][0]["brief"], BRIEF);
 
-    let out = env.tg().args(["show", "A"]).assert().success();
-    let shown = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    let shown = env.stdout(&["show", "A"]);
     assert!(
         shown.contains(
             "  brief\n    Goal: add the card payment endpoint.\n    Acceptance: tests cover a declined card."
@@ -29,10 +26,15 @@ fn add_stores_a_brief_and_show_prints_it_in_full() {
 fn a_brief_is_read_from_a_file_or_stdin_without_its_trailing_newline() {
     let env = Env::new();
     let path = env.home.path().join("brief.md");
-    std::fs::File::create(&path)
-        .unwrap()
-        .write_all(format!("{BRIEF}\n\n").as_bytes())
-        .unwrap();
+    std::fs::write(
+        &path,
+        format!(
+            "{BRIEF}
+
+"
+        ),
+    )
+    .unwrap();
     let path = path.to_str().unwrap();
     assert_eq!(
         env.json(&["add", "A", "a", "--brief-file", path])["brief"],
@@ -81,4 +83,27 @@ fn a_graph_without_briefs_keeps_its_version_and_one_with_a_brief_is_version_3() 
     assert!(env.file()["tasks"][0].get("brief").is_none());
     env.run(&["set", "A", "--brief", "b"]);
     assert_eq!(env.file()["version"], 3);
+}
+
+#[test]
+fn an_empty_brief_file_is_refused() {
+    let env = Env::new();
+    let path = env.home.path().join("empty.md");
+    std::fs::write(&path, "\n").unwrap();
+    let err = env.fails(&["add", "A", "a", "--brief-file", path.to_str().unwrap()]);
+    assert!(err.contains("is empty"), "{err}");
+    assert_eq!(env.file()["tasks"], json!([]));
+}
+
+#[test]
+fn a_brief_and_a_brief_file_are_refused_together_and_so_is_clearing_while_setting() {
+    let env = Env::new();
+    env.run(&["add", "A", "a"]);
+    let err = env.fails(&["set", "A", "--brief", "x", "--brief-file", "-"]);
+    assert!(err.contains("cannot be used with"), "{err}");
+    let err = env.fails(&["set", "A", "--brief-file", "-", "--clear", "brief"]);
+    assert!(
+        err.contains("--brief-file and --clear brief both given"),
+        "{err}"
+    );
 }

@@ -4,23 +4,18 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Wrap};
 
+use clap::ValueEnum;
+
 use crate::model::{
-    Criterion, CriterionStatus, Decision, DecisionStatus, Graph, Note, State, Task,
+    Criterion, CriterionStatus, Decision, DecisionStatus, Graph, Note, Progress, State, Task,
 };
+use crate::render;
 use crate::tui::app::{App, Sort, Tab};
 use crate::tui::{chart_view, copybook_view};
 
 /// Below this width the list sits above the detail instead of beside it.
 const SIDE_BY_SIDE_WIDTH: u16 = 100;
 pub const READY_MARK: &str = "●";
-const STATES: [State; 6] = [
-    State::Todo,
-    State::InProgress,
-    State::Review,
-    State::Blocked,
-    State::Done,
-    State::Dropped,
-];
 
 pub fn state_color(state: State) -> Color {
     match state {
@@ -158,7 +153,7 @@ fn graph_counts(app: &App) -> Vec<Span<'_>> {
         spans.push(Span::from(format!(" {prefix}-NN")).dim());
     }
     spans.push(Span::from("  "));
-    for state in STATES {
+    for &state in State::value_variants() {
         let count = graph.tasks.iter().filter(|t| t.state == state).count();
         spans.push(state_span(state));
         spans.push(Span::from(format!(" {count}  ")));
@@ -167,17 +162,13 @@ fn graph_counts(app: &App) -> Vec<Span<'_>> {
         format!("{READY_MARK} ready {}", app.ready_count()),
         Style::new().fg(Color::Cyan),
     ));
-    let live = graph.live_criteria().count();
+    let Progress { met, live } = graph.progress();
     if graph.is_done() {
         spans.push(Span::styled(
-            format!("  ✓ done, {live}/{live} criteria met"),
+            format!("  ✓ done, {met}/{live} criteria met"),
             Style::new().fg(Color::Green),
         ));
     } else if live > 0 {
-        let met = graph
-            .live_criteria()
-            .filter(|c| c.status == CriterionStatus::Met)
-            .count();
         spans.push(Span::from(format!("  ◎ {met}/{live} criteria met")));
     }
     spans
@@ -409,11 +400,7 @@ fn draw_decision_detail(frame: &mut Frame, area: Rect, app: &App) {
 
 /// The tab's label: met criteria out of those that count, or done once they are all met.
 fn objective_label(graph: &Graph) -> String {
-    let live = graph.live_criteria().count();
-    let met = graph
-        .live_criteria()
-        .filter(|c| c.status == CriterionStatus::Met)
-        .count();
+    let Progress { met, live } = graph.progress();
     if graph.is_done() {
         "Objective ✓".to_owned()
     } else if live == 0 {
@@ -423,44 +410,47 @@ fn objective_label(graph: &Graph) -> String {
     }
 }
 
-fn criterion_status_span(status: CriterionStatus) -> Span<'static> {
-    let span = Span::from(status.as_str());
+fn criterion_style(status: CriterionStatus) -> Style {
     match status {
-        CriterionStatus::Open => span,
-        CriterionStatus::Met => span.fg(Color::Green),
-        CriterionStatus::Dropped => span.fg(Color::DarkGray),
+        CriterionStatus::Open => Style::new(),
+        CriterionStatus::Met => Style::new().fg(Color::Green),
+        CriterionStatus::Dropped => Style::new().fg(Color::DarkGray),
     }
+}
+
+/// How many rows `text` takes when wrapped to `width` columns.
+fn wrapped_rows(text: &str, width: usize) -> usize {
+    text.lines()
+        .map(|line| line.chars().count().div_ceil(width).max(1))
+        .sum::<usize>()
+        .max(1)
 }
 
 /// The objective and whether the graph is done above, the criteria and their detail below.
 fn draw_objective(frame: &mut Frame, area: Rect, app: &App) {
     let graph = app.graph();
-    let objective = match &graph.objective {
-        Some(text) => Line::from(text.as_str()),
-        None => Line::from("no objective; set one with `tg objective <text>`").dim(),
-    };
-    let live = graph.live_criteria().count();
-    let open = graph
-        .live_criteria()
-        .filter(|c| c.status == CriterionStatus::Open)
-        .count();
-    let verdict = if graph.is_done() {
-        Line::from("done: every criterion is met").fg(Color::Green)
-    } else if live == 0 {
-        Line::from("not done: no criteria to meet; add one with `tg criterion add <text>`").dim()
+    let objective = graph.objective.as_deref().unwrap_or(render::NO_OBJECTIVE);
+    let progress = graph.progress();
+    let verdict = render::verdict(progress);
+    let verdict_style = if progress.is_done() {
+        Style::new().fg(Color::Green)
+    } else if progress.live == 0 {
+        Style::new().dim()
     } else {
-        Line::from(format!("not done: {open} of {live} criteria open")).fg(Color::Yellow)
+        Style::new().fg(Color::Yellow)
     };
     let inner = area.width.saturating_sub(2).max(1) as usize;
-    let objective_rows = graph
-        .objective
-        .as_deref()
-        .map_or(1, |t| t.chars().count().div_ceil(inner).max(1))
-        .min(4) as u16;
+    let rows = wrapped_rows(objective, inner).min(6) + 1 + wrapped_rows(&verdict, inner);
     let [top, rest] =
-        Layout::vertical([Constraint::Length(objective_rows + 4), Constraint::Min(0)]).areas(area);
+        Layout::vertical([Constraint::Length(rows as u16 + 2), Constraint::Min(0)]).areas(area);
+    let mut lines = Text::from(objective).lines;
+    if graph.objective.is_none() {
+        lines = lines.into_iter().map(Line::dim).collect();
+    }
+    lines.push(Line::default());
+    lines.push(Line::styled(verdict, verdict_style));
     frame.render_widget(
-        Paragraph::new(Text::from(vec![objective, Line::default(), verdict]))
+        Paragraph::new(Text::from(lines))
             .block(Block::bordered().title(" Objective "))
             .wrap(Wrap { trim: false }),
         top,
@@ -471,12 +461,12 @@ fn draw_objective(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn criterion_item(criterion: &Criterion) -> ListItem<'_> {
-    let status = criterion_status_span(criterion.status);
-    let pad = " ".repeat(8 - criterion.status.as_str().len());
     let line = Line::from(vec![
         Span::from(format!("{:<4} ", criterion.id)),
-        status,
-        Span::from(pad),
+        Span::styled(
+            format!("{:<8}", criterion.status.as_str()),
+            criterion_style(criterion.status),
+        ),
         Span::from(first_line(&criterion.text)),
     ]);
     match criterion.status {
@@ -508,7 +498,13 @@ fn draw_criterion_detail(frame: &mut Frame, area: Rect, app: &App) {
     let mut lines = vec![
         Line::from(criterion.id.as_str().bold()),
         Line::default(),
-        field("status", vec![criterion_status_span(criterion.status)]),
+        field(
+            "status",
+            vec![Span::styled(
+                criterion.status.as_str(),
+                criterion_style(criterion.status),
+            )],
+        ),
         field("added by", text_or_dash(criterion.by.as_deref())),
         field("added at", text_or_dash(Some(&criterion.at))),
     ];

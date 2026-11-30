@@ -7,6 +7,7 @@ pub mod store;
 mod tui;
 
 use anyhow::{Context, Result, bail};
+use clap::ValueEnum;
 use serde_json::{Value, json};
 
 use cli::{Changes, Cli, Command, CriterionAction, DepAction, Field, GraphFormat};
@@ -54,24 +55,14 @@ fn status_json(graph: &Graph) -> Value {
         .filter(|c| c.status == CriterionStatus::Open)
         .map(|c| c.id.as_str())
         .collect();
-    let mut tasks = serde_json::Map::new();
-    for state in [
-        State::Todo,
-        State::InProgress,
-        State::Review,
-        State::Blocked,
-        State::Done,
-        State::Dropped,
-    ] {
-        let count = graph.tasks.iter().filter(|t| t.state == state).count();
-        tasks.insert(state.as_str().to_owned(), json!(count));
-    }
-    let unfinished = graph
-        .tasks
+    let mut tasks: serde_json::Map<String, Value> = State::value_variants()
         .iter()
-        .filter(|t| !t.state.is_finished())
-        .count();
-    tasks.insert("unfinished".to_owned(), json!(unfinished));
+        .map(|state| {
+            let count = graph.tasks.iter().filter(|t| t.state == *state).count();
+            (state.as_str().to_owned(), json!(count))
+        })
+        .collect();
+    tasks.insert("unfinished".to_owned(), json!(graph.unfinished_count()));
     json!({
         "criteria": to_json(&graph.criteria),
         "done": graph.is_done(),
@@ -83,21 +74,12 @@ fn status_json(graph: &Graph) -> Value {
 }
 
 fn criterion_action(graph: &mut Graph, action: CriterionAction) -> Result<(Criterion, String)> {
-    match action {
+    let (criterion, human) = match action {
         CriterionAction::Add { text, by } => {
-            let criterion = Criterion {
-                id: graph.next_criterion_id(),
-                text,
-                at: model::now(),
-                by,
-                status: CriterionStatus::Open,
-                closed_at: None,
-                closed_by: None,
-                note: None,
-            };
+            let criterion = Criterion::new(graph.next_criterion_id(), text, by);
             graph.criteria.push(criterion.clone());
             let human = format!("added {}", criterion.id);
-            Ok((criterion, human))
+            (criterion, human)
         }
         CriterionAction::Met { id, by, evidence } => {
             let criterion = graph.criterion_mut(&id)?;
@@ -108,10 +90,7 @@ fn criterion_action(graph: &mut Graph, action: CriterionAction) -> Result<(Crite
                     bail!("{id} is dropped: run `tg criterion reopen {id}` first")
                 }
             }
-            criterion.status = CriterionStatus::Met;
-            criterion.closed_at = Some(model::now());
-            criterion.closed_by = Some(by);
-            criterion.note = evidence;
+            criterion.close(CriterionStatus::Met, by, evidence);
             let criterion = criterion.clone();
             let human = if graph.is_done() {
                 format!(
@@ -121,32 +100,26 @@ fn criterion_action(graph: &mut Graph, action: CriterionAction) -> Result<(Crite
             } else {
                 format!("{id} is met")
             };
-            Ok((criterion, human))
+            (criterion, human)
         }
         CriterionAction::Drop { id, by, reason } => {
             let criterion = graph.criterion_mut(&id)?;
             if criterion.status == CriterionStatus::Dropped {
                 bail!("{id} is already dropped");
             }
-            criterion.status = CriterionStatus::Dropped;
-            criterion.closed_at = Some(model::now());
-            criterion.closed_by = Some(by);
-            criterion.note = Some(reason);
-            let criterion = criterion.clone();
-            Ok((criterion, format!("dropped {id}")))
+            criterion.close(CriterionStatus::Dropped, by, Some(reason));
+            (criterion.clone(), format!("dropped {id}"))
         }
         CriterionAction::Reopen { id } => {
             let criterion = graph.criterion_mut(&id)?;
             if criterion.status == CriterionStatus::Open {
                 bail!("{id} is already open");
             }
-            criterion.status = CriterionStatus::Open;
-            criterion.closed_at = None;
-            criterion.closed_by = None;
-            criterion.note = None;
-            Ok((criterion.clone(), format!("{id} is open again")))
+            criterion.reopen();
+            (criterion.clone(), format!("{id} is open again"))
         }
-    }
+    };
+    Ok((criterion, human))
 }
 
 /// A task as printed: as stored, with `brief` present as `null` when unset, since the file
@@ -172,7 +145,11 @@ fn read_brief(brief: Option<String>, file: Option<String>) -> Result<Option<Stri
         std::fs::read_to_string(&path)
             .with_context(|| format!("cannot read the brief from {path}"))?
     };
-    Ok(Some(text.trim_end().to_owned()))
+    let text = text.trim_end();
+    if text.is_empty() {
+        bail!("the brief in {path} is empty; to remove a brief, use `tg set <ID> --clear brief`");
+    }
+    Ok(Some(text.to_owned()))
 }
 
 fn task_json(graph: &Graph, task: &Task) -> Value {
@@ -442,6 +419,9 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
         }
         Command::Set { id, mut changes } => {
             changes.worktree = changes.worktree.map(absolute_worktree).transpose()?;
+            if changes.brief_file.is_some() && changes.clear.contains(&Field::Brief) {
+                bail!("--brief-file and --clear brief both given: pick one");
+            }
             changes.brief = read_brief(changes.brief.take(), changes.brief_file.take())?;
             let task = store.update(name, |graph| {
                 let task = graph.task_mut(&id)?;
@@ -606,12 +586,12 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
             Ok(Output::new(to_json(&graph.decisions), human))
         }
         Command::Objective { text } => {
-            let graph = store.update(name, |graph| {
+            let status = store.update(name, |graph| {
                 graph.objective = Some(text);
-                Ok(graph.clone())
+                Ok(status_json(graph))
             })?;
             Ok(Output::new(
-                status_json(&graph),
+                status,
                 format!("set the objective of graph {name}"),
             ))
         }

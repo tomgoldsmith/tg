@@ -145,10 +145,7 @@ fn unfinished_tasks_do_not_stop_a_graph_being_done_but_status_counts_them() {
 #[test]
 fn status_says_what_is_left_for_people() {
     let env = Env::new();
-    let out = |env: &Env| {
-        let out = env.tg().arg("status").assert().success();
-        String::from_utf8(out.get_output().stdout.clone()).unwrap()
-    };
+    let out = |env: &Env| env.stdout(&["status"]);
     assert_eq!(
         out(&env),
         "g: no objective; set one with `tg objective <text>`\n\
@@ -203,4 +200,52 @@ fn init_prints_an_empty_objective_and_criteria() {
     let graph = env.json(&["init", "g"]);
     assert_eq!(graph["objective"], json!(null));
     assert_eq!(graph["criteria"], json!([]));
+}
+
+#[test]
+fn objective_prints_the_status_and_says_what_it_set() {
+    let env = Env::new();
+    assert_eq!(
+        env.stdout(&["objective", "Pay by card"]),
+        "set the objective of graph g\n"
+    );
+    let status = env.json(&["objective", "Pay by card"]);
+    assert_eq!(status["done"], false);
+    assert_eq!(status["name"], "g");
+}
+
+#[test]
+fn reopening_a_met_criterion_clears_its_evidence() {
+    let env = Env::new();
+    env.run(&["criterion", "add", "a"]);
+    env.run(&["criterion", "met", "C1", "--by", "tom", "--evidence", "e"]);
+    let reopened = env.json(&["criterion", "reopen", "C1"]);
+    assert_eq!(reopened["status"], "open");
+    assert_eq!(reopened["note"], json!(null));
+}
+
+#[test]
+fn dropping_a_met_criterion_replaces_its_evidence_with_the_reason() {
+    let env = Env::new();
+    env.run(&["criterion", "add", "a"]);
+    env.run(&["criterion", "met", "C1", "--by", "tom", "--evidence", "e"]);
+    let dropped = env.json(&["criterion", "drop", "C1", "--by", "em", "--reason", "moot"]);
+    assert_eq!(dropped["closed_by"], "em");
+    assert_eq!(dropped["note"], "moot");
+    assert!(
+        env.fails(&["criterion", "drop", "C1", "--by", "em", "--reason", "x"])
+            .contains("C1 is already dropped")
+    );
+}
+
+#[test]
+fn status_counts_no_unfinished_tasks_once_every_task_is_finished() {
+    let env = Env::new();
+    env.run(&["add", "A", "a"]);
+    env.run(&["set", "A", "--state", "done"]);
+    env.run(&["criterion", "add", "Works"]);
+    assert!(
+        env.stdout(&["status"])
+            .ends_with("not done: 1 of 1 criteria open\n")
+    );
 }

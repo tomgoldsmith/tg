@@ -106,6 +106,55 @@ pub enum CriterionStatus {
     Dropped,
 }
 
+impl Criterion {
+    pub fn new(id: String, text: String, by: Option<String>) -> Self {
+        Criterion {
+            id,
+            text,
+            at: now(),
+            by,
+            status: CriterionStatus::Open,
+            closed_at: None,
+            closed_by: None,
+            note: None,
+        }
+    }
+
+    /// Meets or drops the criterion, recording who did it, when, and the evidence or reason.
+    pub fn close(&mut self, status: CriterionStatus, by: String, note: Option<String>) {
+        self.status = status;
+        self.closed_at = Some(now());
+        self.closed_by = Some(by);
+        self.note = note;
+    }
+
+    pub fn reopen(&mut self) {
+        self.status = CriterionStatus::Open;
+        self.closed_at = None;
+        self.closed_by = None;
+        self.note = None;
+    }
+}
+
+/// How far a graph is towards its objective: the criteria that still count, and how many of
+/// them are met.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub met: usize,
+    pub live: usize,
+}
+
+impl Progress {
+    pub fn open(self) -> usize {
+        self.live - self.met
+    }
+
+    /// At least one criterion still counts, and every one that does is met.
+    pub fn is_done(self) -> bool {
+        self.live > 0 && self.met == self.live
+    }
+}
+
 impl CriterionStatus {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -199,6 +248,15 @@ pub fn validate_prefix(prefix: &str) -> Result<()> {
     Ok(())
 }
 
+/// The ID after the highest `<letter>N` among `ids`: `D1`, `D2`, … for decisions.
+fn next_lettered_id<'a>(letter: char, ids: impl Iterator<Item = &'a str>) -> String {
+    let last = ids
+        .filter_map(|id| id.strip_prefix(letter)?.parse::<u64>().ok())
+        .max()
+        .unwrap_or(0);
+    format!("{letter}{}", last + 1)
+}
+
 /// The task ID numbered `n` under `prefix`: two digits, more past 99 (`roll-01`, `roll-100`).
 pub fn numbered_id(prefix: &str, n: u64) -> String {
     format!("{prefix}-{n:02}")
@@ -269,23 +327,11 @@ impl Graph {
     }
 
     pub fn next_decision_id(&self) -> String {
-        let last = self
-            .decisions
-            .iter()
-            .filter_map(|d| d.id.strip_prefix('D')?.parse::<u64>().ok())
-            .max()
-            .unwrap_or(0);
-        format!("D{}", last + 1)
+        next_lettered_id('D', self.decisions.iter().map(|d| d.id.as_str()))
     }
 
     pub fn next_criterion_id(&self) -> String {
-        let last = self
-            .criteria
-            .iter()
-            .filter_map(|c| c.id.strip_prefix('C')?.parse::<u64>().ok())
-            .max()
-            .unwrap_or(0);
-        format!("C{}", last + 1)
+        next_lettered_id('C', self.criteria.iter().map(|c| c.id.as_str()))
     }
 
     pub fn criterion_mut(&mut self, id: &str) -> Result<&mut Criterion> {
@@ -296,18 +342,30 @@ impl Graph {
             .ok_or_else(|| anyhow!("no criterion {id} in graph {name}"))
     }
 
-    /// The criteria that still count: every one not dropped.
-    pub fn live_criteria(&self) -> impl Iterator<Item = &Criterion> {
-        self.criteria
+    /// The criteria still counting, every one not dropped, and how many of them are met.
+    pub fn progress(&self) -> Progress {
+        let live = self
+            .criteria
             .iter()
-            .filter(|c| c.status != CriterionStatus::Dropped)
+            .filter(|c| c.status != CriterionStatus::Dropped);
+        Progress {
+            met: live
+                .clone()
+                .filter(|c| c.status == CriterionStatus::Met)
+                .count(),
+            live: live.count(),
+        }
     }
 
-    /// Whether the objective is met: at least one criterion still counts, and every one that
-    /// does is met. Tasks do not decide it; a graph can be done with tasks left unfinished.
+    /// Whether the objective is met. Tasks do not decide it; a graph can be done with tasks
+    /// left unfinished.
     pub fn is_done(&self) -> bool {
-        let mut live = self.live_criteria().peekable();
-        live.peek().is_some() && live.all(|c| c.status == CriterionStatus::Met)
+        self.progress().is_done()
+    }
+
+    /// Tasks neither done nor dropped.
+    pub fn unfinished_count(&self) -> usize {
+        self.tasks.iter().filter(|t| !t.state.is_finished()).count()
     }
 
     /// The highest number taken under `prefix`: the stored counter, or a higher numbered task.
@@ -356,7 +414,6 @@ impl Graph {
             None => {
                 self.last_number = Some(self.highest_number(prefix));
                 self.prefix = Some(prefix.to_owned());
-                self.version = self.version.max(PREFIXED_VERSION);
                 Ok(true)
             }
         }
@@ -522,6 +579,42 @@ mod tests {
         ] {
             assert_eq!(id_number("roll", other), None, "{other}");
         }
+    }
+
+    fn graph_with(statuses: &[CriterionStatus]) -> Graph {
+        let mut graph = Graph::new("g");
+        for status in statuses {
+            let mut criterion = Criterion::new(graph.next_criterion_id(), "c".into(), None);
+            criterion.status = *status;
+            graph.criteria.push(criterion);
+        }
+        graph
+    }
+
+    #[test]
+    fn a_graph_is_done_when_every_criterion_still_counting_is_met() {
+        use CriterionStatus::{Dropped, Met, Open};
+        let progress = |statuses: &[CriterionStatus]| graph_with(statuses).progress();
+        assert_eq!(
+            progress(&[Met, Open, Dropped]),
+            Progress { met: 1, live: 2 }
+        );
+        assert_eq!(progress(&[Met, Open, Dropped]).open(), 1);
+        assert!(progress(&[Met, Dropped]).is_done());
+        assert!(!progress(&[]).is_done());
+        assert!(!progress(&[Dropped]).is_done());
+        assert!(!progress(&[Met, Open]).is_done());
+    }
+
+    #[test]
+    fn lettered_ids_count_on_from_the_highest() {
+        let graph = graph_with(&[CriterionStatus::Open, CriterionStatus::Open]);
+        assert_eq!(graph.next_criterion_id(), "C3");
+        assert_eq!(
+            next_lettered_id('D', ["D2", "D10", "X99"].into_iter()),
+            "D11"
+        );
+        assert_eq!(next_lettered_id('D', std::iter::empty()), "D1");
     }
 
     #[test]

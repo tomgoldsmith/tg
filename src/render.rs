@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use crate::model::{CriterionStatus, Decision, Graph, Task};
+use crate::model::{Decision, Graph, Progress, Task};
 use crate::ops::Hold;
 
 const TITLE_WIDTH: usize = 48;
@@ -177,14 +177,28 @@ pub fn task_detail(graph: &Graph, task: &Task) -> String {
     out
 }
 
+pub const NO_OBJECTIVE: &str = "no objective; set one with `tg objective <text>`";
+
+/// Whether the graph is done, and if not, what is left.
+pub fn verdict(progress: Progress) -> String {
+    if progress.is_done() {
+        "done: every criterion is met".to_owned()
+    } else if progress.live == 0 {
+        "not done: no criteria to meet; add one with `tg criterion add <text>`".to_owned()
+    } else {
+        format!(
+            "not done: {} of {} criteria open",
+            progress.open(),
+            progress.live
+        )
+    }
+}
+
 /// The objective, one line per criterion, and a last line that says whether the graph is done.
 pub fn status(graph: &Graph) -> String {
     let mut out = match &graph.objective {
         Some(objective) => format!("{}: {}\n", graph.name, one_line(objective)),
-        None => format!(
-            "{}: no objective; set one with `tg objective <text>`\n",
-            graph.name
-        ),
+        None => format!("{}: {NO_OBJECTIVE}\n", graph.name),
     };
     if !graph.criteria.is_empty() {
         let rows: Vec<Vec<String>> = graph
@@ -208,31 +222,11 @@ pub fn status(graph: &Graph) -> String {
             let _ = writeln!(out, "  {line}");
         }
     }
-    let unfinished = graph
-        .tasks
-        .iter()
-        .filter(|t| !t.state.is_finished())
-        .count();
-    let open = graph
-        .criteria
-        .iter()
-        .filter(|c| c.status == CriterionStatus::Open)
-        .count();
-    let live = graph.live_criteria().count();
-    let tasks = match unfinished {
+    let tasks = match graph.unfinished_count() {
         0 => String::new(),
         1 => "; 1 task unfinished".to_owned(),
         n => format!("; {n} tasks unfinished"),
     };
-    if graph.is_done() {
-        let _ = write!(out, "done: every criterion is met{tasks}");
-    } else if live == 0 {
-        let _ = write!(
-            out,
-            "not done: no criteria to meet; add one with `tg criterion add <text>`{tasks}"
-        );
-    } else {
-        let _ = write!(out, "not done: {open} of {live} criteria open{tasks}");
-    }
+    let _ = write!(out, "{}{tasks}", verdict(graph.progress()));
     out
 }

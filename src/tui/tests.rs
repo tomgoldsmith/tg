@@ -77,6 +77,17 @@ pub(super) fn screen(app: &App) -> Vec<String> {
         .collect()
 }
 
+/// Presses Tab until `tab` is on screen, so a test does not depend on the order of the tabs.
+pub(super) fn open(app: &mut App, tab: Tab) {
+    for _ in 0..app.tabs().len() {
+        if app.tab == tab {
+            return;
+        }
+        press(app, &[KeyCode::Tab]);
+    }
+    assert_eq!(app.tab, tab, "no {tab:?} tab");
+}
+
 pub(super) fn press(app: &mut App, keys: &[KeyCode]) {
     for key in keys {
         app.on_key(KeyEvent::new(*key, KeyModifiers::NONE));
@@ -305,7 +316,7 @@ fn the_decisions_tab_highlights_live_defaults_and_shows_who_ruled() {
         decision("D2", DecisionStatus::LiveDefault, None),
     ];
     let mut app = App::new(graph, "t".into());
-    press(&mut app, &[KeyCode::BackTab, KeyCode::BackTab]);
+    open(&mut app, Tab::Decisions);
     assert_eq!(app.tab, Tab::Decisions);
 
     let terminal = terminal(&app);
@@ -531,7 +542,7 @@ fn multi_line_notes_and_decisions_get_a_row_per_line() {
     let first = row(&detail, "first line").expect("first line shown");
     assert_eq!(row(&detail, "second line"), Some(first + 1));
 
-    press(&mut app, &[KeyCode::BackTab, KeyCode::BackTab]);
+    open(&mut app, Tab::Decisions);
     let screen = screen(&app);
     let detail = detail_pane(&screen);
     let first = row(&detail, "decided this").expect("decision shown");
@@ -921,16 +932,9 @@ fn the_header_names_the_graph_prefix_only_when_it_has_one() {
 }
 
 fn criterion(id: &str, status: CriterionStatus) -> Criterion {
-    Criterion {
-        id: id.into(),
-        text: format!("criterion {id}"),
-        at: "2026-11-30T09:00:00Z".into(),
-        by: None,
-        status,
-        closed_at: None,
-        closed_by: None,
-        note: None,
-    }
+    let mut criterion = Criterion::new(id.into(), format!("criterion {id}"), None);
+    criterion.status = status;
+    criterion
 }
 
 #[test]
@@ -975,8 +979,7 @@ fn graph_with_objective() -> Graph {
 fn the_objective_tab_comes_last_and_counts_met_criteria_in_its_label() {
     let mut app = App::new(graph_with_objective(), "t".into());
     assert!(screen(&app)[1].contains(" Objective (1/2) "));
-    press(&mut app, &[KeyCode::BackTab]);
-    assert_eq!(app.tab, Tab::Objective);
+    open(&mut app, Tab::Objective);
 
     let mut done = graph_with_objective();
     done.criteria[1].status = CriterionStatus::Met;
@@ -986,7 +989,7 @@ fn the_objective_tab_comes_last_and_counts_met_criteria_in_its_label() {
 #[test]
 fn the_objective_tab_shows_the_objective_what_is_left_and_each_criterion() {
     let mut app = App::new(graph_with_objective(), "t".into());
-    press(&mut app, &[KeyCode::BackTab]);
+    open(&mut app, Tab::Objective);
     let shown = screen(&app).join("\n");
     assert!(
         shown.contains("Customers can pay invoices by card"),
@@ -1011,11 +1014,24 @@ fn the_objective_tab_shows_the_objective_what_is_left_and_each_criterion() {
 #[test]
 fn the_objective_tab_says_how_to_start_on_a_graph_without_one() {
     let mut app = App::new(diamond(), "t".into());
-    press(&mut app, &[KeyCode::BackTab]);
+    open(&mut app, Tab::Objective);
     let shown = screen(&app).join("\n");
     assert!(
         shown.contains("no objective; set one with `tg objective <text>`"),
         "{shown}"
     );
     assert!(shown.contains("no criteria yet"), "{shown}");
+}
+
+#[test]
+fn a_multi_line_objective_keeps_its_line_breaks() {
+    let mut graph = graph_with_objective();
+    graph.objective = Some("Customers pay by card\nand refunds reconcile".into());
+    let mut app = App::new(graph, "t".into());
+    open(&mut app, Tab::Objective);
+    let shown = screen(&app);
+    let row = |text: &str| shown.iter().position(|l| l.contains(text));
+    let first = row("Customers pay by card").expect("first line shown");
+    assert_eq!(row("and refunds reconcile"), Some(first + 1));
+    assert!(row("not done: 1 of 2 criteria open").is_some());
 }
