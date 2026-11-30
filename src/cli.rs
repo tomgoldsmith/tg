@@ -170,6 +170,12 @@ pub enum Command {
         book: Option<String>,
     },
 
+    /// Install the tg-orchestrate Claude Code skill that ships with this tg
+    Skill {
+        #[command(subcommand)]
+        action: SkillAction,
+    },
+
     /// Stage changes to user-facing wording in a per-project copybook
     Copy {
         /// Copybook to work on; stored at $TG_HOME/<book>.copy.json
@@ -372,6 +378,19 @@ pub struct Changes {
     /// Unset an optional field; repeat for several
     #[arg(long, value_name = "FIELD")]
     pub clear: Vec<Field>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillAction {
+    /// Write the skill to <DIR>/tg-orchestrate
+    Install {
+        /// Skills directory; defaults to $CLAUDE_CONFIG_DIR/skills, else ~/.claude/skills
+        #[arg(long, value_name = "DIR")]
+        dir: Option<String>,
+        /// Replace what is already there
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

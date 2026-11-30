@@ -3,6 +3,7 @@ pub mod copy;
 pub mod model;
 pub mod ops;
 mod render;
+mod skill;
 pub mod store;
 mod tui;
 
@@ -10,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
 use serde_json::{Value, json};
 
-use cli::{Changes, Cli, Command, CriterionAction, DepAction, Field, GraphFormat};
+use cli::{Changes, Cli, Command, CriterionAction, DepAction, Field, GraphFormat, SkillAction};
 use model::{
     Criterion, CriterionStatus, Decision, DecisionStatus, Graph, Note, State, Task, validate_name,
     validate_prefix,
@@ -288,6 +289,25 @@ pub fn run(cli: Cli) -> Result<Output> {
             tui::run(&store, cli.graph, book).map(|()| Output::new(Value::Null, ""))
         }
         Command::Copy { book, action } => copy::run(book, action),
+        Command::Skill {
+            action: SkillAction::Install { dir, force },
+        } => {
+            let dir = match dir {
+                Some(dir) => std::path::PathBuf::from(dir),
+                None => skill::default_dir()?,
+            };
+            let target = skill::install(&dir, force)?;
+            let files: Vec<&str> = skill::FILES.iter().map(|(name, _)| *name).collect();
+            Ok(Output::new(
+                json!({ "dir": target, "files": files, "name": skill::NAME }),
+                format!(
+                    "installed the {} skill in {}; start it in Claude Code with /{}",
+                    skill::NAME,
+                    target.display(),
+                    skill::NAME
+                ),
+            ))
+        }
         command => {
             let name = selected_graph(cli.graph)?;
             run_on_graph(&store, &name, command)
@@ -319,7 +339,11 @@ fn graphs_table(store: &Store, names: &[String]) -> String {
 
 fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
     match command {
-        Command::Init { .. } | Command::Graphs | Command::View { .. } | Command::Copy { .. } => {
+        Command::Init { .. }
+        | Command::Graphs
+        | Command::View { .. }
+        | Command::Copy { .. }
+        | Command::Skill { .. } => {
             unreachable!("handled without a graph")
         }
         Command::Prefix { prefix } => {

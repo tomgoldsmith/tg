@@ -104,6 +104,7 @@ A graph with no prefix works as it always has: every `tg add` names its ID, in a
 | `tg criterion drop <C> --by WHO --reason TEXT` | Stop a criterion counting towards done; it keeps its ID |
 | `tg criterion reopen <C>` | Take a met or dropped criterion back to open |
 | `tg status` | The objective, its criteria, whether the graph is done, and how many tasks are unfinished |
+| `tg skill install [--dir DIR] [--force]` | Install the tg-orchestrate Claude Code skill that ships with this tg; see [Orchestration skill](#orchestration-skill). Refuses to replace an installed copy without `--force` |
 | `tg view` | Browse the graph, a copybook or both in a read-only terminal viewer that reloads as the files change; see [Viewer](#viewer). Refuses `--json` |
 
 States: `todo`, `in_progress`, `review`, `blocked`, `done`, `dropped`. A `done` or `dropped` dep no longer holds anything up.
@@ -367,8 +368,11 @@ tg copy check SAVE SIZE             # the new wording, found once each
 
 ## Orchestration skill
 
-`skills/tg-orchestrate` is a Claude Code skill that runs a piece of work through a graph. It agrees an objective and its criteria with you, plans tasks with briefs, and hands ready tasks to subagents in their own worktrees. Each task is committed, then reviewed, and review findings become a fix task of their own. Tasks are grouped into PR slices, and a task merges into its slice's branch once its review is clean. When a slice is complete, the orchestrator opens its PR, stacked on the slice it depends on, and babysits it until it is merged, running the `pr-pass.js` workflow to fix failing checks, answer review comments and resolve conflicts. It checks in every 3 minutes, never merges a PR, and asks you to sign the criteria off until `tg status` says done. To install it, link it into your skills, then start it with `/tg-orchestrate`:
+`skills/tg-orchestrate` is a Claude Code skill that runs a piece of work through a graph. It agrees an objective and its criteria with you, plans tasks with briefs, and hands ready tasks to subagents in their own worktrees. Each task is committed, then reviewed, and review findings become a fix task of their own. Tasks are grouped into PR slices, and a task merges into its slice's branch once its review is clean. When a slice is complete, the orchestrator opens its PR, stacked on the slice it depends on, and babysits it until it is merged, running the `pr-pass.js` workflow to fix failing checks, answer review comments and resolve conflicts. It checks in every 3 minutes, never merges a PR, and asks you to sign the criteria off until `tg status` says done. It ships inside tg, so the skill always matches the tg you have. Install it, then start it in Claude Code with `/tg-orchestrate`, or `/tg-orchestrate <graph>` to resume a graph:
 
 ```sh
-ln -s "$PWD/skills/tg-orchestrate" ~/.claude/skills/tg-orchestrate
+tg skill install              # writes ~/.claude/skills/tg-orchestrate ($CLAUDE_CONFIG_DIR/skills when set)
+tg skill install --force      # after upgrading tg, to replace the installed copy
 ```
+
+To work on the skill itself, link the repo's copy instead, so your edits take effect at once: `ln -s "$PWD/skills/tg-orchestrate" ~/.claude/skills/tg-orchestrate`.
