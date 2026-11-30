@@ -4,7 +4,7 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Wrap};
 
-use crate::model::{Decision, DecisionStatus, Graph, Note, State, Task};
+use crate::model::{CriterionStatus, Decision, DecisionStatus, Graph, Note, State, Task};
 use crate::tui::app::{App, Sort, Tab};
 use crate::tui::{chart_view, copybook_view};
 
@@ -163,6 +163,19 @@ fn graph_counts(app: &App) -> Vec<Span<'_>> {
         format!("{READY_MARK} ready {}", app.ready_count()),
         Style::new().fg(Color::Cyan),
     ));
+    let live = graph.live_criteria().count();
+    if graph.is_done() {
+        spans.push(Span::styled(
+            format!("  ✓ done, {live}/{live} criteria met"),
+            Style::new().fg(Color::Green),
+        ));
+    } else if live > 0 {
+        let met = graph
+            .live_criteria()
+            .filter(|c| c.status == CriterionStatus::Met)
+            .count();
+        spans.push(Span::from(format!("  ◎ {met}/{live} criteria met")));
+    }
     spans
 }
 

@@ -22,6 +22,9 @@ Every change takes an exclusive lock on `<graph>.lock`, writes `.<graph>.json.tm
 ```sh
 export TG_GRAPH=billing
 tg init billing --prefix bill
+tg objective "Customers can pay invoices by card"
+tg criterion add "Card payment works end to end on staging"   # C1
+tg criterion add "Refunds reconcile in the finance export"    # C2
 tg add "Schema migration" --repo api                         # bill-01
 tg add "API endpoint" --repo api --dep bill-01               # bill-02
 tg add "CMS screen" --repo web --dep bill-01                 # bill-03
@@ -36,8 +39,20 @@ tg set bill-01 --state done
 tg ready                                   # bill-02, bill-03 and bill-05
 tg blocked                                 # bill-04, waiting on bill-02 and bill-03
 tg rule D1 --by tom
+tg criterion met C1 --by tom --evidence "staging run, 30 Nov"
+tg status                                  # not done: 1 of 2 criteria open
 tg graph > billing.mmd
 ```
+
+## Objective
+
+A graph can say what its work is for, and how you will know it is done. `tg objective <text>` sets the objective, and each criterion added with `tg criterion add` is one thing that has to be true: C1, C2, …, in the order they are added.
+
+Each criterion is `open`, `met` or `dropped`. A person signs one off with `tg criterion met <C> --by WHO`, and `--evidence` records what shows it, such as a PR, a test run or a check on staging. `tg criterion drop <C> --by WHO --reason WHY` takes one out of the count without losing it, so its ID is never handed out again. `tg criterion reopen` takes a met or dropped criterion back to open.
+
+The graph is done when at least one criterion still counts and every one that does is met. Tasks do not decide it: finishing every task does not meet a criterion, and a graph can be done with tasks left over. `tg status` shows the objective, the criteria and whether the graph is done, and counts the unfinished tasks beside it. The viewer's header shows how many criteria are met.
+
+A graph with an objective or a criterion is saved as format version 3, which a `tg` from before objectives cannot read: it asks to be upgraded. A graph without either keeps version 1 or 2 and its bytes.
 
 ## Task IDs
 
@@ -79,6 +94,12 @@ A graph with no prefix works as it always has: every `tg add` names its ID, in a
 | `tg decide <text> --by WHO [--default] [--task ID]...` | Record decision D1, D2…; `--default` makes it a live default |
 | `tg decisions` | List decisions |
 | `tg rule <DID> --by WHO` | Turn a live default into a ruling |
+| `tg objective <text>` | Set what the graph's work is for, replacing any objective it has; see [Objective](#objective) |
+| `tg criterion add <text> [--by WHO]` | Add a criterion C1, C2…, open |
+| `tg criterion met <C> --by WHO [--evidence TEXT]` | Sign an open criterion off as met |
+| `tg criterion drop <C> --by WHO --reason TEXT` | Stop a criterion counting towards done; it keeps its ID |
+| `tg criterion reopen <C>` | Take a met or dropped criterion back to open |
+| `tg status` | The objective, its criteria, whether the graph is done, and how many tasks are unfinished |
 | `tg view` | Browse the graph, a copybook or both in a read-only terminal viewer that reloads as the files change; see [Viewer](#viewer). Refuses `--json` |
 
 States: `todo`, `in_progress`, `review`, `blocked`, `done`, `dropped`. A `done` or `dropped` dep no longer holds anything up.
@@ -117,10 +138,12 @@ Other commands:
 | `blocked` | An array of tasks, each plus `"waiting_on": ["B", "C"]`, every dep holding it, and `"missing": ["C"]`, those of them not in the graph. `waiting_on` is `[]` for a task in `blocked` that no dep holds |
 | `rm` | `{ "removed": <task>, "unlinked": ["IDs that lost an edge"] }` |
 | `graph` | `{ "format": "mermaid", "text": "flowchart TD\n..." }` |
-| `init` | The new graph: `{ "created_at", "decisions": [], "last_number", "name", "prefix", "tasks": [], "version" }`, where `version` is 1, or 2 with a prefix. `prefix` is `null` for a graph without one, and `last_number`, the highest number taken, is `0` with one and `null` without |
+| `init` | The new graph: `{ "created_at", "criteria": [], "decisions": [], "last_number", "name", "objective": null, "prefix", "tasks": [], "version" }`, where `version` is 1, or 2 with a prefix. `prefix` is `null` for a graph without one, and `last_number`, the highest number taken, is `0` with one and `null` without |
 | `prefix` | `{ "name": "billing", "next_id": "bill-05", "prefix": "bill" }` |
 | `graphs` | `["billing", "other"]`, names only |
 | `decide`, `rule` | A decision; `decisions` prints an array of them |
+| `criterion add`, `met`, `drop`, `reopen` | A criterion |
+| `status`, `objective` | `{ "criteria": [<criterion>], "done": false, "name": "billing", "objective": "…", "open": ["C2"], "tasks": { "todo": 1, "in_progress": 0, "review": 0, "blocked": 0, "done": 3, "dropped": 0, "unfinished": 1 } }`, where `open` lists the open criteria and `objective` is `null` when unset |
 
 A decision:
 
@@ -138,6 +161,23 @@ A decision:
 ```
 
 `status` is `ruled` or `live-default`. `ruled_by` and `ruled_at` are `null` until `tg rule` turns a live default into a ruling; a decision recorded without `--default` is ruled from the start and keeps them `null`.
+
+A criterion:
+
+```json
+{
+  "at": "2026-11-30T09:00:00Z",
+  "by": "em",
+  "closed_at": "2026-11-30T10:00:00Z",
+  "closed_by": "tom",
+  "id": "C1",
+  "note": "staging run, 30 Nov",
+  "status": "met",
+  "text": "Card payment works end to end on staging"
+}
+```
+
+`status` is `open`, `met` or `dropped`. `closed_at` and `closed_by` say when and by whom it was met or dropped, and `note` holds the evidence or the reason; all three are `null` while it is open.
 
 Errors go to stderr with exit status 1 (2 for a usage error). With `--json`, stderr carries only `{"error": "..."}`.
 

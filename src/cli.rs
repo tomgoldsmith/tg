@@ -144,6 +144,18 @@ pub enum Command {
         by: String,
     },
 
+    /// Set what the graph's work is for, replacing any objective it has
+    Objective { text: String },
+
+    /// Add, sign off, drop or reopen the criteria that say the objective is met
+    Criterion {
+        #[command(subcommand)]
+        action: CriterionAction,
+    },
+
+    /// The objective, its criteria and whether the graph is done
+    Status,
+
     /// Browse a graph, a copybook or both in a read-only terminal viewer that reloads as the files change
     View {
         /// Copybook to show in a Copy tab; stored at $TG_HOME/<book>.copy.json. Defaults to
@@ -348,6 +360,39 @@ pub struct Changes {
     /// Unset an optional field; repeat for several
     #[arg(long, value_name = "FIELD")]
     pub clear: Vec<Field>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CriterionAction {
+    /// Add a criterion, numbered C1, C2, …
+    Add {
+        text: String,
+        /// Who added it
+        #[arg(long)]
+        by: Option<String>,
+    },
+    /// Sign a criterion off as met
+    Met {
+        id: String,
+        /// Who signed it off
+        #[arg(long)]
+        by: String,
+        /// What shows it is met, such as a PR, a test run or a check on staging
+        #[arg(long)]
+        evidence: Option<String>,
+    },
+    /// Stop a criterion counting towards done; it keeps its ID
+    Drop {
+        id: String,
+        /// Who dropped it
+        #[arg(long)]
+        by: String,
+        /// Why it no longer counts
+        #[arg(long)]
+        reason: String,
+    },
+    /// Take a met or dropped criterion back to open
+    Reopen { id: String },
 }
 
 #[derive(Debug, Subcommand)]

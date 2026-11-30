@@ -12,6 +12,8 @@ pub const FORMAT_VERSION: u32 = 1;
 /// The format version of a graph with a prefix. An older tg refuses it for its version, asking
 /// to be upgraded, rather than for the fields it does not know.
 pub const PREFIXED_VERSION: u32 = 2;
+/// The format version of a graph with an objective or criteria, with or without a prefix.
+pub const OBJECTIVE_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +29,12 @@ pub struct Graph {
     /// handed out again. Set exactly when `prefix` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_number: Option<u64>,
+    /// What the graph's work is for. Left out of the file when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objective: Option<String>,
+    /// What has to be true for the objective to be met. Left out of the file when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub criteria: Vec<Criterion>,
     pub tasks: Vec<Task>,
     pub decisions: Vec<Decision>,
 }
@@ -68,6 +76,39 @@ pub struct Decision {
     pub tasks: Vec<String>,
     pub ruled_at: Option<String>,
     pub ruled_by: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Criterion {
+    pub id: String,
+    pub text: String,
+    pub at: String,
+    pub by: Option<String>,
+    pub status: CriterionStatus,
+    /// When it was met or dropped; `None` while open.
+    pub closed_at: Option<String>,
+    pub closed_by: Option<String>,
+    /// What showed it was met, or why it was dropped.
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CriterionStatus {
+    Open,
+    Met,
+    Dropped,
+}
+
+impl CriterionStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CriterionStatus::Open => "open",
+            CriterionStatus::Met => "met",
+            CriterionStatus::Dropped => "dropped",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
@@ -184,6 +225,8 @@ impl Graph {
             created_at: now(),
             prefix: None,
             last_number: None,
+            objective: None,
+            criteria: Vec::new(),
             tasks: Vec::new(),
             decisions: Vec::new(),
         }
@@ -228,6 +271,38 @@ impl Graph {
             .max()
             .unwrap_or(0);
         format!("D{}", last + 1)
+    }
+
+    pub fn next_criterion_id(&self) -> String {
+        let last = self
+            .criteria
+            .iter()
+            .filter_map(|c| c.id.strip_prefix('C')?.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0);
+        format!("C{}", last + 1)
+    }
+
+    pub fn criterion_mut(&mut self, id: &str) -> Result<&mut Criterion> {
+        let name = &self.name;
+        self.criteria
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or_else(|| anyhow!("no criterion {id} in graph {name}"))
+    }
+
+    /// The criteria that still count: every one not dropped.
+    pub fn live_criteria(&self) -> impl Iterator<Item = &Criterion> {
+        self.criteria
+            .iter()
+            .filter(|c| c.status != CriterionStatus::Dropped)
+    }
+
+    /// Whether the objective is met: at least one criterion still counts, and every one that
+    /// does is met. Tasks do not decide it; a graph can be done with tasks left unfinished.
+    pub fn is_done(&self) -> bool {
+        let mut live = self.live_criteria().peekable();
+        live.peek().is_some() && live.all(|c| c.status == CriterionStatus::Met)
     }
 
     /// The highest number taken under `prefix`: the stored counter, or a higher numbered task.
@@ -276,7 +351,7 @@ impl Graph {
             None => {
                 self.last_number = Some(self.highest_number(prefix));
                 self.prefix = Some(prefix.to_owned());
-                self.version = PREFIXED_VERSION;
+                self.version = self.version.max(PREFIXED_VERSION);
                 Ok(true)
             }
         }
@@ -343,16 +418,19 @@ impl Document for Graph {
     const KIND: &'static str = "graph";
     const SUFFIX: &'static str = "";
     const INIT: &'static str = "tg init";
-    const MAX_VERSION: u32 = PREFIXED_VERSION;
+    const MAX_VERSION: u32 = OBJECTIVE_VERSION;
 
     fn name(&self) -> &str {
         &self.name
     }
 
-    /// Puts tasks and their deps in ID order, and marks a graph with a prefix as version 2, so
-    /// a graph without one keeps version 1 and its bytes.
+    /// Puts tasks and their deps in ID order, and marks the format version by what the graph
+    /// holds: 3 with an objective or criteria, 2 with only a prefix, 1 otherwise, so a graph
+    /// keeps its bytes until it uses something an older tg cannot read.
     fn normalise(&mut self) {
-        self.version = if self.prefix.is_some() {
+        self.version = if self.objective.is_some() || !self.criteria.is_empty() {
+            OBJECTIVE_VERSION
+        } else if self.prefix.is_some() {
             PREFIXED_VERSION
         } else {
             FORMAT_VERSION

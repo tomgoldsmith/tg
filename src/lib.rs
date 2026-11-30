@@ -9,8 +9,11 @@ mod tui;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use cli::{Changes, Cli, Command, DepAction, Field, GraphFormat};
-use model::{Decision, DecisionStatus, Graph, Note, Task, validate_name, validate_prefix};
+use cli::{Changes, Cli, Command, CriterionAction, DepAction, Field, GraphFormat};
+use model::{
+    Criterion, CriterionStatus, Decision, DecisionStatus, Graph, Note, State, Task, validate_name,
+    validate_prefix,
+};
 use store::Store;
 
 /// What a command prints: `json` under `--json`, `human` otherwise.
@@ -32,13 +35,118 @@ pub(crate) fn to_json<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).expect("model types always serialize")
 }
 
-/// A graph as `init` prints it: as stored, with `prefix` and `last_number` present as `null`
-/// when unset, since the file leaves them out.
+/// A graph as `init` prints it: as stored, with `prefix`, `last_number`, `objective` and
+/// `criteria` present when unset, since the file leaves them out.
 fn graph_json(graph: &Graph) -> Value {
     let mut value = to_json(graph);
     value["prefix"] = json!(graph.prefix);
     value["last_number"] = json!(graph.last_number);
+    value["objective"] = json!(graph.objective);
+    value["criteria"] = to_json(&graph.criteria);
     value
+}
+
+/// What `tg status` prints under `--json`.
+fn status_json(graph: &Graph) -> Value {
+    let open: Vec<&str> = graph
+        .criteria
+        .iter()
+        .filter(|c| c.status == CriterionStatus::Open)
+        .map(|c| c.id.as_str())
+        .collect();
+    let mut tasks = serde_json::Map::new();
+    for state in [
+        State::Todo,
+        State::InProgress,
+        State::Review,
+        State::Blocked,
+        State::Done,
+        State::Dropped,
+    ] {
+        let count = graph.tasks.iter().filter(|t| t.state == state).count();
+        tasks.insert(state.as_str().to_owned(), json!(count));
+    }
+    let unfinished = graph
+        .tasks
+        .iter()
+        .filter(|t| !t.state.is_finished())
+        .count();
+    tasks.insert("unfinished".to_owned(), json!(unfinished));
+    json!({
+        "criteria": to_json(&graph.criteria),
+        "done": graph.is_done(),
+        "name": graph.name,
+        "objective": graph.objective,
+        "open": open,
+        "tasks": tasks,
+    })
+}
+
+fn criterion_action(graph: &mut Graph, action: CriterionAction) -> Result<(Criterion, String)> {
+    match action {
+        CriterionAction::Add { text, by } => {
+            let criterion = Criterion {
+                id: graph.next_criterion_id(),
+                text,
+                at: model::now(),
+                by,
+                status: CriterionStatus::Open,
+                closed_at: None,
+                closed_by: None,
+                note: None,
+            };
+            graph.criteria.push(criterion.clone());
+            let human = format!("added {}", criterion.id);
+            Ok((criterion, human))
+        }
+        CriterionAction::Met { id, by, evidence } => {
+            let criterion = graph.criterion_mut(&id)?;
+            match criterion.status {
+                CriterionStatus::Open => {}
+                CriterionStatus::Met => bail!("{id} is already met"),
+                CriterionStatus::Dropped => {
+                    bail!("{id} is dropped: run `tg criterion reopen {id}` first")
+                }
+            }
+            criterion.status = CriterionStatus::Met;
+            criterion.closed_at = Some(model::now());
+            criterion.closed_by = Some(by);
+            criterion.note = evidence;
+            let criterion = criterion.clone();
+            let human = if graph.is_done() {
+                format!(
+                    "{id} is met; every criterion is met, so graph {} is done",
+                    graph.name
+                )
+            } else {
+                format!("{id} is met")
+            };
+            Ok((criterion, human))
+        }
+        CriterionAction::Drop { id, by, reason } => {
+            let criterion = graph.criterion_mut(&id)?;
+            if criterion.status == CriterionStatus::Dropped {
+                bail!("{id} is already dropped");
+            }
+            criterion.status = CriterionStatus::Dropped;
+            criterion.closed_at = Some(model::now());
+            criterion.closed_by = Some(by);
+            criterion.note = Some(reason);
+            let criterion = criterion.clone();
+            Ok((criterion, format!("dropped {id}")))
+        }
+        CriterionAction::Reopen { id } => {
+            let criterion = graph.criterion_mut(&id)?;
+            if criterion.status == CriterionStatus::Open {
+                bail!("{id} is already open");
+            }
+            criterion.status = CriterionStatus::Open;
+            criterion.closed_at = None;
+            criterion.closed_by = None;
+            criterion.note = None;
+            Ok((criterion.clone(), format!("{id} is open again")))
+        }
+    }
 }
 
 fn task_json(graph: &Graph, task: &Task) -> Value {
@@ -459,6 +567,24 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
                 render::decision_table(&graph.decisions)
             };
             Ok(Output::new(to_json(&graph.decisions), human))
+        }
+        Command::Objective { text } => {
+            let graph = store.update(name, |graph| {
+                graph.objective = Some(text);
+                Ok(graph.clone())
+            })?;
+            Ok(Output::new(
+                status_json(&graph),
+                format!("set the objective of graph {name}"),
+            ))
+        }
+        Command::Criterion { action } => {
+            let (criterion, human) = store.update(name, |graph| criterion_action(graph, action))?;
+            Ok(Output::new(to_json(&criterion), human))
+        }
+        Command::Status => {
+            let graph = store.read(name)?;
+            Ok(Output::new(status_json(&graph), render::status(&graph)))
         }
         Command::Rule { id, by } => {
             let decision = store.update(name, |graph| {

@@ -6,7 +6,9 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
-use crate::model::{Decision, DecisionStatus, Graph, Note, State, Task};
+use crate::model::{
+    Criterion, CriterionStatus, Decision, DecisionStatus, Graph, Note, State, Task,
+};
 use crate::store::Store;
 use crate::tui::app::{App, STATE_ORDER, Tab};
 use crate::tui::source::Source;
@@ -916,4 +918,40 @@ fn the_header_names_the_graph_prefix_only_when_it_has_one() {
     numbered.set_prefix("roll").unwrap();
     let numbered = header(numbered);
     assert!(numbered.starts_with(" demo roll-NN  "), "{numbered}");
+}
+
+fn criterion(id: &str, status: CriterionStatus) -> Criterion {
+    Criterion {
+        id: id.into(),
+        text: format!("criterion {id}"),
+        at: "2026-11-30T09:00:00Z".into(),
+        by: None,
+        status,
+        closed_at: None,
+        closed_by: None,
+        note: None,
+    }
+}
+
+#[test]
+fn the_header_counts_met_criteria_and_says_when_the_graph_is_done() {
+    let header = |graph: Graph| screen(&App::new(graph, "t".into()))[0].clone();
+    assert!(!header(diamond()).contains("criteria"));
+
+    let mut open = diamond();
+    open.criteria = vec![
+        criterion("C1", CriterionStatus::Met),
+        criterion("C2", CriterionStatus::Open),
+        criterion("C3", CriterionStatus::Dropped),
+    ];
+    let open = header(open);
+    assert!(open.contains("◎ 1/2 criteria met"), "{open}");
+
+    let mut done = diamond();
+    done.criteria = vec![
+        criterion("C1", CriterionStatus::Met),
+        criterion("C2", CriterionStatus::Dropped),
+    ];
+    let done = header(done);
+    assert!(done.contains("✓ done, 1/1 criteria met"), "{done}");
 }
