@@ -12,7 +12,8 @@ pub const FORMAT_VERSION: u32 = 1;
 /// The format version of a graph with a prefix. An older tg refuses it for its version, asking
 /// to be upgraded, rather than for the fields it does not know.
 pub const PREFIXED_VERSION: u32 = 2;
-/// The format version of a graph with an objective or criteria, with or without a prefix.
+/// The format version of a graph with an objective, criteria or a task brief, with or without
+/// a prefix.
 pub const OBJECTIVE_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +45,10 @@ pub struct Graph {
 pub struct Task {
     pub id: String,
     pub title: String,
+    /// What an agent needs to do the task without asking: goal, context, files, acceptance and
+    /// what is out of scope. Left out of the file when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<String>,
     pub state: State,
     pub repo: Option<String>,
     pub branch: Option<String>,
@@ -425,10 +430,11 @@ impl Document for Graph {
     }
 
     /// Puts tasks and their deps in ID order, and marks the format version by what the graph
-    /// holds: 3 with an objective or criteria, 2 with only a prefix, 1 otherwise, so a graph
-    /// keeps its bytes until it uses something an older tg cannot read.
+    /// holds: 3 with an objective, criteria or a task brief, 2 with only a prefix, 1 otherwise,
+    /// so a graph keeps its bytes until it uses something an older tg cannot read.
     fn normalise(&mut self) {
-        self.version = if self.objective.is_some() || !self.criteria.is_empty() {
+        let has_brief = self.tasks.iter().any(|t| t.brief.is_some());
+        self.version = if self.objective.is_some() || !self.criteria.is_empty() || has_brief {
             OBJECTIVE_VERSION
         } else if self.prefix.is_some() {
             PREFIXED_VERSION
@@ -449,6 +455,7 @@ impl Task {
         Task {
             id: id.to_owned(),
             title: title.to_owned(),
+            brief: None,
             state: State::Todo,
             repo: None,
             branch: None,

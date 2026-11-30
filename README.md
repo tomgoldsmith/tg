@@ -54,6 +54,10 @@ The graph is done when at least one criterion still counts and every one that do
 
 A graph with an objective or a criterion is saved as format version 3, which a `tg` from before objectives cannot read: it asks to be upgraded. A graph without either keeps version 1 or 2 and its bytes.
 
+## Briefs
+
+A task's brief is what an agent needs to do it without asking: the goal, the context, the files to start from, how to know it is finished and what is out of scope. `tg add` and `tg set` take it as `--brief TEXT`, or from a file with `--brief-file PATH`, where `-` reads stdin, so a long brief can come from a heredoc. `tg show` prints it in full and the viewer shows it in the task's detail. A graph with a brief is saved as format version 3, as one with an [objective](#objective) is.
+
 ## Task IDs
 
 A graph made with `tg init <name> --prefix <p>`, or given one later with `tg prefix <p>`, numbers its tasks `<p>-01`, `<p>-02`, … (Tom, 27 Nov 2026). The prefix is up to 8 lowercase letters and digits, starting with a letter: `roll`, `memo`, `tg`. Pick one per graph, short and named for the work.
@@ -80,8 +84,8 @@ A graph with no prefix works as it always has: every `tg add` names its ID, in a
 | `tg init <name> [--prefix P]` | Create a graph; fails if it exists. `--prefix` numbers its tasks `P-01`, `P-02`, …; see [Task IDs](#task-ids) |
 | `tg prefix <P>` | Number a graph's tasks `P-NN` from now on. Refuses to change a prefix once set; the same prefix again changes nothing |
 | `tg graphs` | List graphs in `$TG_HOME`, with `P-NN` beside each graph that has a prefix |
-| `tg add [ID] <title> [--repo R] [--branch B] [--worktree P] [--owner O] [--dep ID]...` | Add a task in `todo`; fails if the ID exists, a dep is unknown or the task names itself as a dep. One argument is the title, and the task takes the graph's next `P-NN` ID; two are the ID and the title. A graph with a prefix takes only its next `P-NN` ID, and one without needs the ID; see [Task IDs](#task-ids). `--worktree` is stored as an absolute path, joined to the current directory with symlinks left as given, whether or not it exists yet |
-| `tg set <ID> [--state S] [--title T] [--repo R] [--branch B] [--worktree P] [--head SHA] [--pr N] [--owner O] [--clear FIELD]...` | Change only the given fields; `--worktree` is made absolute as for `add`. `--clear` takes `repo`, `branch`, `worktree`, `head`, `pr` or `owner` |
+| `tg add [ID] <title> [--brief TEXT \| --brief-file PATH] [--repo R] [--branch B] [--worktree P] [--owner O] [--dep ID]...` | Add a task in `todo`; fails if the ID exists, a dep is unknown or the task names itself as a dep. One argument is the title, and the task takes the graph's next `P-NN` ID; two are the ID and the title. A graph with a prefix takes only its next `P-NN` ID, and one without needs the ID; see [Task IDs](#task-ids). `--worktree` is stored as an absolute path, joined to the current directory with symlinks left as given, whether or not it exists yet |
+| `tg set <ID> [--state S] [--title T] [--brief TEXT \| --brief-file PATH] [--repo R] [--branch B] [--worktree P] [--head SHA] [--pr N] [--owner O] [--clear FIELD]...` | Change only the given fields; `--worktree` is made absolute as for `add`. `--clear` takes `brief`, `repo`, `branch`, `worktree`, `head`, `pr` or `owner` |
 | `tg dep add <ID> <DEP>` | Make ID wait for DEP. Refuses a cycle and names it: `A -> C -> B -> A`. Adding an existing edge changes nothing |
 | `tg dep rm <ID> <DEP>` | Remove the edge; fails if it is not there |
 | `tg rm <ID> [--force]` | Remove a task. Refuses while others depend on it; `--force` also removes those edges |
@@ -115,6 +119,7 @@ A task, printed by `add` (with the ID it took), `set`, `note`, `dep add`, `dep r
 ```json
 {
   "branch": "feat/a",
+  "brief": "Goal: …\nAcceptance: …",
   "created_at": "2026-11-26T15:06:04Z",
   "deps": ["A"],
   "head": "1a2b3c4",

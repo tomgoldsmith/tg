@@ -156,6 +156,12 @@ pub fn task_detail(graph: &Graph, task: &Task) -> String {
     );
     field("created", Some(task.created_at.clone()));
     field("updated", Some(task.updated_at.clone()));
+    if let Some(brief) = &task.brief {
+        out.push_str("  brief\n");
+        for line in brief.lines() {
+            let _ = writeln!(out, "    {line}");
+        }
+    }
     if !task.notes.is_empty() {
         out.push_str("  notes\n");
         for note in &task.notes {

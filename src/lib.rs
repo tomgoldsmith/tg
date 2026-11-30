@@ -149,8 +149,34 @@ fn criterion_action(graph: &mut Graph, action: CriterionAction) -> Result<(Crite
     }
 }
 
-fn task_json(graph: &Graph, task: &Task) -> Value {
+/// A task as printed: as stored, with `brief` present as `null` when unset, since the file
+/// leaves it out.
+fn task_value(task: &Task) -> Value {
     let mut value = to_json(task);
+    value["brief"] = json!(task.brief);
+    value
+}
+
+fn tasks_value(tasks: &[&Task]) -> Value {
+    Value::Array(tasks.iter().map(|t| task_value(t)).collect())
+}
+
+/// The brief from `--brief` or `--brief-file`, which reads stdin for `-`.
+fn read_brief(brief: Option<String>, file: Option<String>) -> Result<Option<String>> {
+    let Some(path) = file else {
+        return Ok(brief);
+    };
+    let text = if path == "-" {
+        std::io::read_to_string(std::io::stdin()).context("cannot read the brief from stdin")?
+    } else {
+        std::fs::read_to_string(&path)
+            .with_context(|| format!("cannot read the brief from {path}"))?
+    };
+    Ok(Some(text.trim_end().to_owned()))
+}
+
+fn task_json(graph: &Graph, task: &Task) -> Value {
+    let mut value = task_value(task);
     value["dependents"] = json!(graph.dependents(&task.id));
     value
 }
@@ -159,6 +185,8 @@ fn apply_changes(task: &mut Task, changes: Changes) -> Result<()> {
     let Changes {
         state,
         title,
+        brief,
+        brief_file: _,
         repo,
         branch,
         worktree,
@@ -168,6 +196,7 @@ fn apply_changes(task: &mut Task, changes: Changes) -> Result<()> {
         clear,
     } = changes;
     let sets = |field: Field| match field {
+        Field::Brief => brief.is_some(),
         Field::Repo => repo.is_some(),
         Field::Branch => branch.is_some(),
         Field::Worktree => worktree.is_some(),
@@ -179,6 +208,7 @@ fn apply_changes(task: &mut Task, changes: Changes) -> Result<()> {
         bail!("--{0} and --clear {0} both given: pick one", field.as_str());
     }
     let optional_fields = [
+        Field::Brief,
         Field::Repo,
         Field::Branch,
         Field::Worktree,
@@ -199,6 +229,7 @@ fn apply_changes(task: &mut Task, changes: Changes) -> Result<()> {
     if let Some(title) = title {
         task.title = title;
     }
+    task.brief = brief.or(task.brief.take());
     task.repo = repo.or(task.repo.take());
     task.branch = branch.or(task.branch.take());
     task.worktree = worktree.or(task.worktree.take());
@@ -207,6 +238,7 @@ fn apply_changes(task: &mut Task, changes: Changes) -> Result<()> {
     task.owner = owner.or(task.owner.take());
     for field in clear {
         match field {
+            Field::Brief => task.brief = None,
             Field::Repo => task.repo = None,
             Field::Branch => task.branch = None,
             Field::Worktree => task.worktree = None,
@@ -332,6 +364,8 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
         Command::Add {
             first,
             second,
+            brief,
+            brief_file,
             repo,
             branch,
             worktree,
@@ -346,6 +380,7 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
                 validate_name("task ID", id)?;
             }
             let worktree = worktree.map(absolute_worktree).transpose()?;
+            let brief = read_brief(brief, brief_file)?;
             let (task, title_looks_like_an_id) = store.update(name, |graph| {
                 if let Some(id) = id.as_deref()
                     && graph.find(id).is_some()
@@ -363,6 +398,7 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
                     bail!("cannot add {id}: dependency {dep} is not a task in graph {name}");
                 }
                 let mut task = Task::new(&id, &title);
+                task.brief = brief;
                 task.repo = repo;
                 task.branch = branch;
                 task.worktree = worktree;
@@ -379,7 +415,7 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
                     task.title
                 );
             }
-            Ok(Output::new(to_json(&task), format!("added {}", task.id)))
+            Ok(Output::new(task_value(&task), format!("added {}", task.id)))
         }
         Command::List { states, repo } => {
             let graph = store.read(name)?;
@@ -394,7 +430,7 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
             } else {
                 render::task_table(&tasks)
             };
-            Ok(Output::new(to_json(&tasks), human))
+            Ok(Output::new(tasks_value(&tasks), human))
         }
         Command::Show { id } => {
             let graph = store.read(name)?;
@@ -406,12 +442,13 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
         }
         Command::Set { id, mut changes } => {
             changes.worktree = changes.worktree.map(absolute_worktree).transpose()?;
+            changes.brief = read_brief(changes.brief.take(), changes.brief_file.take())?;
             let task = store.update(name, |graph| {
                 let task = graph.task_mut(&id)?;
                 apply_changes(task, changes)?;
                 Ok(task.clone())
             })?;
-            Ok(Output::new(to_json(&task), format!("updated {id}")))
+            Ok(Output::new(task_value(&task), format!("updated {id}")))
         }
         Command::Dep {
             action: DepAction::Add { id, dep },
@@ -439,7 +476,7 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
             } else {
                 format!("{id} already depends on {dep}")
             };
-            Ok(Output::new(to_json(&task), human))
+            Ok(Output::new(task_value(&task), human))
         }
         Command::Dep {
             action: DepAction::Rm { id, dep },
@@ -454,7 +491,7 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
                 Ok(task.clone())
             })?;
             Ok(Output::new(
-                to_json(&task),
+                task_value(&task),
                 format!("{id} no longer depends on {dep}"),
             ))
         }
@@ -466,7 +503,7 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
                 format!("removed {id} and its edges from {}", unlinked.join(", "))
             };
             Ok(Output::new(
-                json!({ "removed": to_json(&task), "unlinked": unlinked }),
+                json!({ "removed": task_value(&task), "unlinked": unlinked }),
                 human,
             ))
         }
@@ -481,7 +518,7 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
                 task.touch();
                 Ok(task.clone())
             })?;
-            Ok(Output::new(to_json(&task), format!("noted on {id}")))
+            Ok(Output::new(task_value(&task), format!("noted on {id}")))
         }
         Command::Ready => {
             let graph = store.read(name)?;
@@ -491,7 +528,7 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
             } else {
                 render::task_table(&tasks)
             };
-            Ok(Output::new(to_json(&tasks), human))
+            Ok(Output::new(tasks_value(&tasks), human))
         }
         Command::Blocked => {
             let graph = store.read(name)?;
@@ -504,7 +541,7 @@ fn run_on_graph(store: &Store, name: &str, command: Command) -> Result<Output> {
                         .filter(|h| matches!(h, ops::Hold::Missing(_)))
                         .map(ops::Hold::id)
                         .collect();
-                    let mut value = to_json(task);
+                    let mut value = task_value(task);
                     value["waiting_on"] =
                         json!(holds.iter().map(ops::Hold::id).collect::<Vec<_>>());
                     value["missing"] = json!(missing);

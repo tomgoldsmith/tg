@@ -53,6 +53,12 @@ pub enum Command {
         /// The title, when the first argument is the ID
         #[arg(hide = true)]
         second: Option<String>,
+        /// What an agent needs to do the task: goal, context, files, acceptance, out of scope
+        #[arg(long, conflicts_with = "brief_file")]
+        brief: Option<String>,
+        /// Read the brief from a file; - reads it from stdin
+        #[arg(long, value_name = "PATH")]
+        brief_file: Option<String>,
         #[arg(long)]
         repo: Option<String>,
         #[arg(long)]
@@ -345,6 +351,12 @@ pub struct Changes {
     pub state: Option<State>,
     #[arg(long)]
     pub title: Option<String>,
+    /// Replace the brief
+    #[arg(long, conflicts_with = "brief_file")]
+    pub brief: Option<String>,
+    /// Replace the brief with a file's contents; - reads it from stdin
+    #[arg(long, value_name = "PATH")]
+    pub brief_file: Option<String>,
     #[arg(long)]
     pub repo: Option<String>,
     #[arg(long)]
@@ -405,6 +417,7 @@ pub enum DepAction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Field {
+    Brief,
     Repo,
     Branch,
     Worktree,
@@ -416,6 +429,7 @@ pub enum Field {
 impl Field {
     pub fn as_str(self) -> &'static str {
         match self {
+            Field::Brief => "brief",
             Field::Repo => "repo",
             Field::Branch => "branch",
             Field::Worktree => "worktree",

@@ -652,6 +652,11 @@ fn draw_task_detail(frame: &mut Frame, area: Rect, app: &App) {
         field("updated", text_or_dash(Some(&task.updated_at))),
         Line::default(),
     ];
+    if let Some(brief) = &task.brief {
+        lines.push(Line::from("Brief").bold());
+        lines.extend(Text::from(brief.as_str()).lines);
+        lines.push(Line::default());
+    }
     lines.extend(note_lines(&task.notes));
     frame.render_widget(
         Paragraph::new(Text::from(lines))
