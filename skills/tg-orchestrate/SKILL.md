@@ -147,6 +147,8 @@ On each tick:
    engineer, "Status?". If the next tick still shows nothing, tell the user and propose what
    to do.
 4. Poll each open PR, as in step 6, and put a line per PR in the report.
+5. Every tenth tick, or sooner when a trigger in [Review against the objective](#review-against-the-objective)
+   fires, run that review.
 
 When an engineer's notification arrives, look at what it left before you act:
 
@@ -258,6 +260,47 @@ Then read `tg status`, in this order:
   (`tg set <ID> --state dropped`) or finish them.
 - **Done, with no task left:** tell the user, list the PRs and their state, and keep
   babysitting the open ones until they merge.
+
+Then run the [review against the objective](#review-against-the-objective).
+
+## Review against the objective
+
+Work drifts: the user rules on something new, a review turns up a follow-up, a PR grows past its
+slice. Step back regularly and check the graph still describes the work, then put what is
+missing into it. Keep it short: a review is one pass over the graph, not a new investigation.
+
+**When:** after each merge into a slice or a PR, after the user rules on something that changes
+what is built, after a PR feedback round, and otherwise every tenth check-in tick. Skip it when
+nothing has changed since the last one.
+
+**How**, in one pass, from what the graph and the PRs already hold:
+
+1. Read `tg status`, `tg decisions` and the notes on tasks finished since the last review.
+2. Ask four questions:
+   - **Criteria:** is each open criterion served by a task, and checkable now? Which can be
+     checked after the latest merge (step 7)?
+   - **Drift:** is work being built, or ruled on, that no criterion covers? A ruling that changes
+     a counting rule, a new PR, or work that goes past the objective's wording means the
+     objective or criteria no longer describe the work.
+   - **Loose ends:** which notes, nits, declined findings or "follow-up" remarks name work that
+     nobody owns? Which write-ups, docs or PR descriptions now say something untrue?
+   - **Next:** what blocks shipping that no task holds: an approval, a merge order, a deploy, a
+     sign-off?
+3. Act on the answers, by size:
+   - **Inside the agreed objective and small** (a fix task, a doc or PR description brought up to
+     date, a test the review asked for): add it to the graph with a brief and dispatch it as
+     usual. Say so in the next check-in.
+   - **A change of scope** (a new criterion, a new slice or PR, dropping a task, anything that
+     changes what the user will get): add it as a `todo` task titled "Proposed: …", don't
+     dispatch it, and ask the user in the next check-in.
+   - **Something only the user can do** (an approval, a sign-off, a conversation with a person):
+     add or update a task owned by the user, and list it.
+4. Report at most three suggestions, most important first, each one line with what it unblocks.
+   If the review finds nothing, say "objective review: nothing new" and move on.
+
+Favour speed: no subagent for a review unless one question needs a code or data check that
+takes more than a few commands. Favour thoroughness where a gap would ship something wrong: a
+rule the user changed that the code, docs or criteria have not caught up with.
 
 ## Resume
 
