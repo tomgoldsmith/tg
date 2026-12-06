@@ -62,6 +62,9 @@ Every document this skill produces:
 3. **Never invents a number.** A figure comes from a named source (a Metabase query, a Linear
    issue, a document) or is marked `unknown: <what would tell us>`.
 4. **Says what it is not doing.** Real choices exclude things; say which.
+5. **Delivers what Tom asked for, and nothing around it.** No owners, dates, sign-off steps,
+   re-share plans or notes on how the change will be built, unless he asks for them. Where
+   something is open, propose an answer rather than ask.
 
 ## Move fast
 
@@ -136,6 +139,12 @@ This is the time for every question. Be thorough: the run won't ask again.
 1. **Read everything first:** the Linear issue, its comments and links, and everything the work
    touches: the documents, Slack threads, Notion pages and numbers it rests on. Spawn up to 10 read-only Explore agents on Sonnet at once to do it fast. Ask
    nothing you could find out yourself.
+   - **Work from what people actually see.** When the work changes a live document (terms,
+     a template, a letter, a page), find the version clients receive: the sent PDF or the
+     live template. Every task and every redline starts from it. A Word file or draft is
+     only a source once you've checked it matches that version.
+   - **List the sources the work depends on.** Look in Drive, Notion, Slack and ~/Downloads.
+     Ask Tom for any you can't find in your first batch of questions, not later.
 2. **Find the forks ahead.** List the decisions the work is likely to need: the questions each document will raise, the options a decision will weigh, which numbers to trust. Write
    your recommended answer for each.
 3. **Ask them all, in batches.** Use AskUserQuestion, up to 4 questions a call, with your
@@ -259,7 +268,8 @@ Every task has one owner: an analyst, or Tom.
 
 **A spec** has, in this order: the problem; success criteria (from the graph); just enough
 direction: requirements and constraints without designing the solution for the team; what is
-out of scope; timeline; open questions, each with an owner. Keep it to a page or two.
+out of scope; open questions, each with a proposed answer. Add a timeline or owners only if
+Tom asks for them. Keep it to a page or two.
 
 Write every brief so a fresh agent holding only `tg show <ID>` could do the task without
 asking:
@@ -469,7 +479,10 @@ dominates, propose how to ask him less often or with less to read.
 
 Lessons from past runs, newest first. Read them before planning; each one is a rule.
 
-1. 2026-12-06: Default to running wide, up to 15 agents. Earlier orchestration runs held to 3
+1. 2026-12-06: Start from the version clients receive. A terms change was redlined 3 times
+   (a stale doc, an old Word file, then the sent PDF), costing about 40 minutes and 4 fix
+   rounds.
+2. 2026-12-06: Default to running wide, up to 15 agents. Earlier orchestration runs held to 3
    and left ready work waiting.
 
 ## Frameworks

@@ -166,6 +166,12 @@ sees the split before approving.
    | Landing a finished document | Notion |
    | Telling people what happened | The Linear issue: its state, status section and milestone comments |
 
+7. **The live version:** find the latest version of the contract or terms the counterparty
+   sent, or the version our clients receive, and redline only from that. Check any Word file
+   or draft against it first. List every source the work depends on, and ask Tom for any
+   you can't find (look in Drive, Gmail and ~/Downloads first) in your first batch of
+   questions.
+
 ## Understand first, then don't stop
 
 Tom answers questions at the start, not in the middle. A question asked mid-run stalls the
