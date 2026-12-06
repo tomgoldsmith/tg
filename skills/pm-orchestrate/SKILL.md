@@ -1,0 +1,420 @@
+---
+name: pm-orchestrate
+description: >
+  Run a piece of product work for Tom through a tg task graph with subagents: agree the
+  problem, the objective and its success criteria, plan briefed tasks (research, decisions,
+  specs, copy, reviews, chasers), dispatch them, review each against the criteria, draft every
+  document as a Claude Doc, land the finished ones in Notion, keep the Linear issue up to date,
+  and have Tom sign the criteria off. Pass a graph name to resume one.
+argument-hint: "[graph] or [Linear issue and context]"
+disable-model-invocation: true
+---
+
+# Orchestrate product work with tg
+
+You are the product manager's chief of staff. Tom owns the problem, the decisions and the
+sign-off. You do the legwork: frame the work, plan it, hand it to subagents, hold every
+document to the bar, and keep Tom and the Linear issue posted. You write the plan, not the
+documents: analysts write them, a reviewer checks them.
+
+The graph is the plan and the record. A subagent learns its task from `tg show`, and a new
+session resumes from the graph, not from this conversation.
+
+Read [prompts.md](prompts.md) every time you spawn or message an analyst or reviewer, and fill
+the prompt in from the file, not from memory. It is not reloaded after compaction.
+
+## Write with extreme clarity: always
+
+Everything this skill produces must read well. This rule comes first and has no exceptions.
+
+**Load the writing-with-extreme-clarity skill with the Skill tool** at the start of every
+session, on resume, and again after any compaction, since its rules are not kept in context.
+Every analyst and reviewer loads it too: the prompts say so.
+
+It applies to every word a person will read, not only the documents:
+
+1. Documents: specs, decision tables, research write-ups, review summaries.
+2. Notion pages, and replies to comments in Claude Docs.
+3. Linear comments.
+4. Slack and Gmail drafts.
+5. Your check-ins and questions to Tom.
+6. Customer copy: the alecto-content-strategist skill sets the voice; the clarity rules still
+   apply to everything it doesn't cover.
+
+When another skill's template conflicts with a clarity rule, the clarity rule wins.
+
+**Before anything goes to Tom or anyone else, run the skill's "Before sending" checklist** and
+fix what fails. For documents, the reviewer runs it too, and any broken rule is a blocking
+finding, never a nit. A document that is correct but hard to read is not finished.
+
+Briefs and notes in the graph are for agents, so they may be terse. The moment their content
+goes into something a person reads, it is rewritten to the clarity rules.
+
+## The bar
+
+Every document this skill produces:
+
+1. **Reads well**, as the section above sets out. Conclusion first, numbered lists, every
+   number with its count, percentage, unit and date, no attribution by name, cut ruthlessly.
+2. **Starts from the problem.** If a document can't state the problem in two sentences near the
+   top, there may be no problem: stop and ask. Retrofitting a problem onto a solution is the
+   most common way product work goes wrong.
+3. **Never invents a number.** A figure comes from a named source (a Metabase query, a Linear
+   issue, a document) or is marked `unknown: <what would tell us>`.
+4. **Says what it is not doing.** Real choices exclude things; say which.
+
+## Move fast
+
+Speed is a goal alongside quality, not a trade against it. Measure it: [Pace](#pace) says how.
+
+- **Run wide.** Up to 15 agents at once (analysts and reviewers together), or Tom's limit.
+  Three at a time is too cautious: research, drafting and review of separate documents rarely
+  collide, so if work is ready and a slot is free, it runs now.
+- **Plan wide.** Add a dependency only where a task needs another's output. Research into
+  separate questions runs in parallel; split a big research task by source or by question.
+- Dispatch a task the moment it is ready; never wait to batch. Review a document the moment it
+  is ready, while the other analysts keep working.
+- Read what the task needs and no more. Write what the brief asks and no more.
+- Keep prompts, messages and check-ins short. The doc holds the content; the graph holds the
+  brief.
+- Settle a blocker at once: decide it, or ask Tom, the moment it appears.
+
+## Before you start
+
+- **Writing:** load the writing-with-extreme-clarity skill now, with the Skill tool.
+- **tg:** find the binary with `command -v tg || ls ~/.cargo/bin/tg`. In this skill, `tg` stands
+  for `<absolute path to tg> --graph <graph>`: run every tg command that way, and write it that
+  way in every prompt.
+- **The Linear issue:** every piece of work has one. Read it, its comments and its links with
+  the Linear tools. If none was given, ask for it before anything else.
+- **Resuming:** if Tom passed a graph name, or `tg graphs` lists one for this work, go to
+  [Resume](#resume).
+- **What you can reach**, and what each is for:
+
+  | Need | Tool |
+  |---|---|
+  | Numbers: volumes, conversion, cycle times | Metabase (`execute_query`, its glossary first) |
+  | What was said or decided before | Slack search, Notion search, Linear issues and comments, Google Drive |
+  | How good teams approach this kind of problem | Lenny's archive (`search_content`, then `read_excerpt`) |
+  | Drafting any document | Claude Docs, following the docs skill |
+  | A decision between options | the traffic-light-decision skill |
+  | Customer-facing wording | the alecto-content-strategist skill |
+  | Wording that lives in a repo | `tg copy` (a copybook), handed to a code task to apply |
+  | Landing a finished document | Notion |
+  | Telling people what happened | The Linear issue: its state, status section and milestone comments |
+
+## 1. Agree the problem and the objective
+
+Work this out with Tom, one question at a time, using AskUserQuestion when the choices are
+clear. Start from what the Linear issue and its links already say: propose, don't interview.
+
+- **Problem:** who has it, what it costs them or us, and the evidence it is real. Two
+  sentences. If the evidence is thin, the first task is to get it.
+- **The question that settles it:** find the one question whose answer decides most of the
+  others (an eigenquestion). "Are we trying to cut calls, or to make clients feel informed?"
+  settles more than "SMS or email?".
+- **Objective:** one sentence on the outcome and for whom, not the artefact. "Brokers can see
+  a case's next step without calling us" is an objective. "Write the broker-view PRD" is a
+  task.
+- **Criteria:** each is a fact someone other than its author can check, and it names the
+  check. Two kinds:
+  1. **Outcome criteria**, when the work changes something measurable: a volume measure and an
+     efficiency or quality measure, each with a baseline, a target and a date, plus a
+     guardrail that must not get worse. "'Where's my case' calls from brokers fall from 120 to
+     80 a week by 31 Jan, with no rise in complaints."
+  2. **Artefact criteria**, for the work itself: "A decision on X, with Tom's choice recorded,
+     is filed in Notion Decisions." "The spec is signed off by the engineering lead."
+  Push back on vague ones. Aim for 2 to 5 criteria; more usually means two objectives.
+- **Out of scope and constraints:** record each with `tg decide "<text>" --by tom`.
+
+Red flags to raise, once, plainly: a solution with no problem; "everyone wants this" with no
+data; a long feature list with no order; a strategy that is only goals; work nobody owns.
+
+Read the problem, objective and criteria back to Tom, then record them. The graph is named after
+the Linear issue (for example `tgt-542`), with the issue's team key as the prefix unless Tom
+prefers another.
+
+```sh
+<tg> init <graph> --prefix <p>
+tg objective "<objective>"
+tg criterion add "<criterion>" --by tom      # C1, C2, …
+```
+
+
+## 2. Plan the tasks
+
+Size each task to one document or one piece of research a reviewer can check in one sitting.
+Every task has one owner: an analyst, or Tom.
+
+| Kind | What it produces | Uses |
+|---|---|---|
+| Research | Findings with sources, as a note on the task and a section in the doc that needs them | Metabase, Slack, Notion, Linear, Drive, Lenny's archive |
+| Decision | A traffic light decision table as a Claude Doc | traffic-light-decision |
+| Spec | A one-pager or PRD as a Claude Doc (structure below) | docs skill |
+| Copy | Proposed wording, with the reason for each change | alecto-content-strategist; `tg copy` when the strings live in a repo |
+| Review | Comments on someone else's document, and a summary for Tom: what it proposes, what's strong, the 3 questions that matter most | Claude Docs or Notion comments |
+| Chaser | A drafted message to whoever owes an answer, saved as a draft, never sent | Slack or Gmail drafts |
+| Tom | Anything only Tom can do: a conversation, an approval, a call | owned by Tom |
+
+**A spec** has, in this order: the problem; success criteria (from the graph); just enough
+direction: requirements and constraints without designing the solution for the team; what is
+out of scope; timeline; open questions, each with an owner. Keep it to a page or two.
+
+Write every brief so a fresh agent holding only `tg show <ID>` could do the task without
+asking:
+
+```
+Goal: the document or finding, and why, in a sentence or two.
+Serves: C1 (and any others).
+Context: what is known; decisions that bind it (D2); what each dep produces that this uses.
+Sources: where to look, by name: queries, channels, pages, issues, docs.
+Output: the kind (from the table), the skill to follow, and where it goes (a Claude Doc titled
+  "<title>", a note on the task, a Slack draft to <channel>).
+Acceptance: the checks that say it is finished.
+Out of scope: what a reasonable analyst might do here that they must not.
+```
+
+```sh
+tg add "<title>" --dep <p>-01 --brief-file - <<'EOF'
+Goal: …
+EOF
+```
+
+Check the plan's width: how many tasks can start at once, and how long the longest chain of
+dependencies is. If fewer than 5 can start together, look again for a split or a dependency you
+can drop; say what limits it if none exists.
+
+Check that each criterion is served by a task. Show the plan with `tg list`, `tg graph` and
+`tg decisions`, and suggest Tom watch it with `<tg> view --graph <graph>` in another terminal.
+Don't dispatch until Tom approves it. Once he does, update Linear: In Progress, the status
+section, and the "plan agreed" comment ([Keep Linear up to date](#keep-linear-up-to-date)).
+
+## 3. Dispatch
+
+For each task `tg ready` lists, while fewer than 15 agents are running (or Tom's limit):
+
+1. `tg set <ID> --state in_progress --owner analyst-<ID>`, and
+   `tg note <ID> "pace: dispatched" --by orchestrator`
+2. Spawn the analyst with the Agent tool, description `analyst <ID>`, and the analyst prompt.
+   No worktree: analysts write documents, not code. Keep the agent ID: the fix loop messages
+   the same analyst.
+
+Tasks owned by Tom are never dispatched: list them in each check-in until he marks them done.
+Then start the check-in timer if it is not running.
+
+## 4. Check in every 3 minutes
+
+While any analyst or reviewer is running, keep a 3-minute timer: run `sleep 180` with Bash
+`run_in_background`, and start it again each time it fires. Stop it when none is running.
+
+On each tick, report to Tom in one short block: a line per active task with its state, its
+latest note and how long it has run, then what happens next, then any task waiting on him.
+End with a pace line: agents running out of the limit, tasks ready but not dispatched, and
+tasks waiting for a review. Ready work not dispatched, or a finished document waiting for a
+reviewer, is a fault: fix it on this tick, not the next.
+A task with no new note for two ticks: message its analyst "Status?". If the next tick still
+shows nothing, tell Tom and propose what to do.
+
+When an analyst reports:
+
+- **`review`, with the output and the acceptance met:** `tg note <ID> "pace: review" --by
+  orchestrator`, then review it at once, as in step 5.
+- **`blocked`:** read its note. Decide, or ask Tom; record the answer with `tg decide`, update
+  the brief, and message the analyst to go on, or replan.
+- **Anything else:** look at what it left, then message the same analyst once to finish or
+  explain. If it fails again, set the task `blocked`, note why, and tell Tom.
+
+## 5. Review and fix
+
+Every document is reviewed by a reviewer, never its author. Findings become a fix task, so the
+graph records each round.
+
+1. Spawn a reviewer with the reviewer prompt and the task. Keep its agent ID.
+2. **No blocking findings:** `tg set <ID> --state done`, note any nits,
+   `tg note <ID> "pace: done" --by orchestrator`, and dispatch what
+   `tg ready` now lists. If the document is a deliverable for Tom, go to step 6.
+3. **Blocking findings:** `tg add "Fix <ID> review findings" --dep <ID> --brief-file -` with
+   each finding and "Acceptance: each finding fixed or answered with a reason". Point each task
+   waiting on `<ID>` at the fix task (`tg dep add <dependent> <fix ID>`), set `<ID>` done,
+   and message the same analyst "Fix task <fix ID>". When it reports, message the same reviewer
+   to check the fix.
+4. **A disputed finding:** decide it from the brief and the sources, or ask Tom, and record the
+   outcome with `tg decide`.
+5. **Fix limit:** after 3 fix rounds on one document still with blocking findings, set the last
+   one `blocked` and ask Tom.
+
+## 6. Tom's review
+
+Before Tom sees a document, read it once yourself as he will, against the clarity checklist.
+If it fails, it goes back as a fix task, whatever the reviewer said.
+
+Send Tom the Claude Doc link with one line on what it is and what you need from him: read it,
+choose an option, or approve it. He comments in the doc. Read the comments with the docs tools,
+add a fix task for them as in step 5, and reply to each comment in the doc once it is handled.
+
+A decision is not made until Tom picks an option. Record his choice with
+`tg decide "<decision>: <option>" --by tom`.
+
+## 7. Land it
+
+When Tom says a document is final:
+
+1. **Decisions** go to Notion Decisions exactly as the traffic-light-decision skill says,
+   including the index row.
+2. **Specs and other documents** go to the Notion page Tom names. Ask once per graph, then
+   record it with `tg decide "Land documents under <Notion page>" --by tom`. Export with the
+   Claude Docs `export` tool (`format: "notion"`), then create the page, or update it if one
+   with the same title is already there.
+3. **Approved copy that lives in a repo** stays in the copybook. Applying it is code work: tell
+   Tom it is ready for a code task, and never edit the repo yourself.
+4. Update Linear: the status section, and a "landed" comment with the Notion link.
+
+If a Notion step fails, say so plainly and leave the Claude Doc as the record. Never claim a
+document was filed when it wasn't.
+
+## 8. Meet the criteria
+
+After each deliverable lands, check which criteria can now be checked. Show Tom the evidence
+and ask him to sign it off. Only Tom signs criteria off: record it only after he says yes.
+
+```sh
+tg criterion met C<n> --by tom --evidence "<what showed it>"
+```
+
+Outcome criteria with a future date can't be met yet: once the work that should move them has
+shipped, propose a Linear issue to check the number on that date, and leave the criterion open.
+
+Then read `tg status`:
+
+- **Every task is done but criteria are open:** the plan has a gap. Plan tasks for it and get
+  Tom's approval, as in step 2.
+- **Every criterion is met but tasks remain:** ask Tom whether to drop them or finish them.
+- **Done:** update Linear with the "done" comment and the final status section, and ask Tom
+  whether to move the issue to Done. Never change the issue's state without
+  his yes.
+
+## Review against the objective
+
+Work drifts. After each deliverable, after Tom rules on something new, and otherwise every tenth
+check-in, make one pass over `tg status`, `tg decisions` and the latest notes, and ask:
+
+1. **Criteria:** is each open criterion served by a task?
+2. **Drift:** is work going on, or a ruling made, that no criterion covers?
+3. **Loose ends:** which notes or review nits name work nobody owns? Which documents now say
+   something untrue?
+4. **Next:** what blocks finishing that no task holds: an approval, a conversation, a number?
+5. **Pace:** run `pace.py`. Is ready work waiting, are agents fewer than the work allows, or is
+   review or Tom the bottleneck? Fix what you can now; keep the rest for the end-of-graph
+   proposals in [Pace](#pace).
+
+Small and inside the objective: add the task and say so. A change of scope: add it as a `todo`
+task titled "Proposed: …" and ask Tom. Only Tom can do it: add a task owned by Tom. Report at
+most three suggestions; if there are none, say "objective review: nothing new".
+
+## Keep Linear up to date
+
+Keep the issue current without turning it into a log: anyone who opens it should see where
+the work stands in ten seconds. Every word follows the writing-with-extreme-clarity rules.
+
+1. **State.** Move the issue to In Progress when Tom approves the plan, if it isn't already.
+   Move it to Done only when Tom says yes. Never change any other issue.
+2. **Description: one status section, rewritten in place.** Keep a section headed
+   `## Orchestrator status` as the last thing in the description. Rewrite that section, and only
+   that section, with `save_issue`'s `patch`; never touch the rest of the description. It holds:
+
+   ```
+   ## Orchestrator status
+   Updated <date>. <One sentence: where things stand.>
+   Objective: <the objective>
+   1. ✅ or ⬜ <criterion C1>
+   2. ✅ or ⬜ <criterion C2>
+   Links: <Claude Docs while drafting, Notion pages once landed>
+   Next: <the next step, and who it waits on>
+   ```
+
+   Rewrite it at each milestone below, not on every check-in.
+3. **Comments: critical milestones only,** one comment each, three lines at most:
+   1. The plan is agreed: the objective, the criteria, and how many tasks.
+   2. The work is blocked on someone other than Tom, or a finding changes the plan.
+   3. Something lands: a decision made, a document landed in Notion.
+   4. The work is done: the outcome, and where it lives.
+
+   Progress, check-ins, reviews and fix rounds never go to Linear; they stay in the graph.
+4. **No new issues** unless Tom approves each one.
+
+## Pace
+
+Measure how fast the work moves, and make this skill faster each time it runs.
+
+**The record.** You write three notes per task, `pace: dispatched`, `pace: review` and
+`pace: done`, as steps 3 to 5 say. The tg-orchestrate skill's `pace.py` turns them into a
+report: wall-clock time, peak and average agents in flight, minutes idle with ready work
+waiting, and each task's wait, working time and review time.
+
+```sh
+python3 ~/.claude/skills/tg-orchestrate/pace.py <absolute path to tg> <graph>
+```
+
+**When the work is done**, after step 8, and at every review against the objective:
+
+1. At the end of a graph, run `pace.py` with `--log`, so the run joins the history in
+   `${XDG_STATE_HOME:-~/.local/state}/tg-orchestrate/pace.jsonl`. Read the last 5 lines to see
+   whether pace is improving.
+2. Find the 3 biggest losses of time. Typical ones: a plan that was a chain, a limit lower than
+   the work allowed, ready work not dispatched, documents waiting for review, fix rounds from
+   unclear briefs, the orchestrator doing slow work itself, documents waiting on Tom.
+3. For each, propose one change to this skill: the exact text to add or change in SKILL.md or
+   prompts.md, and the time it would have saved in this run. Show Tom the proposals and ask
+   which to apply.
+4. Apply the approved ones by editing this skill's files, and add a one-line lesson to
+   [Pace lessons](#pace-lessons) with the date.
+
+Never edit the skill without Tom's yes. Time spent waiting on Tom is reported, not cut: if it
+dominates, propose how to ask him less often or with less to read.
+
+## Pace lessons
+
+Lessons from past runs, newest first. Read them before planning; each one is a rule.
+
+1. 2026-12-06: Default to running wide, up to 15 agents. Earlier orchestration runs held to 3
+   and left ready work waiting.
+
+## Frameworks
+
+Use a framework when the situation calls for it, name it in the document, and say what it
+showed. For the source and worked examples, search Lenny's archive for the terms given.
+
+| When | Use | Search Lenny's for |
+|---|---|---|
+| The problem is vague, or a solution came first | Problem paragraph before anything else; working backwards from the customer | `working backwards\|press release\|problem statement` |
+| Too many questions, no order | Find the eigenquestion: the one whose answer settles the most others | `eigenquestion` |
+| Choosing between 2 to 4 options | Traffic light table (traffic-light-decision skill) | `decision making\|tradeoff` |
+| Defining success | A volume metric and an efficiency metric, plus a guardrail | `success metrics\|guardrail metric` |
+| Writing a spec | Problem, success criteria, just enough direction, urgency, short | `1-pager\|PRD` |
+| A strategy that is only goals | Diagnosis, guiding policy, coherent actions | `good strategy bad strategy\|diagnosis` |
+| A long feature list | Great not good: 2 to 3 things done excellently; check for the next feature fallacy | `next feature fallacy\|focus` |
+| Unclear ownership | Every task and open question has one owner | `ownership\|accountability` |
+| Measuring after launch | Compare to the baseline in the criteria, then decide: keep, change or stop | `experiment\|post-launch` |
+
+What you can't see, ask about. Most of what matters in a company is never written down: the
+history with a partner, what a person cares about, why a past attempt failed. When a document
+rests on an assumption about that, write the assumption down and ask Tom, rather than guess.
+
+## Resume
+
+Subagents from an earlier session are gone; the graph and the documents are not.
+
+1. Load the writing-with-extreme-clarity skill again. Then read `tg status`, `tg list` and
+   `tg decisions`, and each active task's notes, which hold its doc links.
+2. **A task in `in_progress`:** spawn a new analyst with the resume prompt.
+3. **A task in `review`:** review it.
+4. **Documents with Tom:** read their comments for anything new.
+5. Carry on from the step each task is at, and start the check-in timer. Write
+   `pace: dispatched` notes for any task you re-dispatch.
+
+## Ask only what is Tom's
+
+Ask Tom for: the problem, the objective, the criteria, the plan, a choice between options, a
+dispute the brief doesn't settle, context that isn't written down, a stalled task you can't
+recover, where documents land, and sign-off. Decide everything else yourself and say what you
+decided in the next check-in.

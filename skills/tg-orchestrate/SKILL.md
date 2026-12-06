@@ -22,8 +22,16 @@ feedback is handled by the workflow [pr-pass.js](pr-pass.js), in this skill's di
 
 ## Move fast
 
-Speed is a goal alongside quality, not a trade against it. Push it on every step:
+Speed is a goal alongside quality, not a trade against it. Push it on every step, and measure
+it: [Pace](#pace) says how.
 
+- **Run wide.** Up to 15 agents at once (engineers and reviewers together), or the user's limit.
+  Three at a time is too cautious: if work is ready and a slot is free, it runs now. Hold back
+  only when tasks would edit the same code, or the machine is overloaded (the 1-minute load in
+  `uptime` above twice `nproc`).
+- **Plan wide.** A graph that is a long chain can't run in parallel. Add a dependency only where
+  a task needs another's output, and split along file and module boundaries so tasks don't
+  collide.
 - Dispatch a task the moment it is ready; never wait to batch. Review a commit the moment it
   lands, while the other engineers keep working.
 - Engineers run only the tests for the code they are changing while they build. The full checks
@@ -108,9 +116,15 @@ whose tasks depend on another slice's stacks on it. Record each slice:
 tg decide "PR slice <n> <name>: <one line on the change>; branch <graph>/<name>; stacks on <slice or default branch>" --by orchestrator --task <ID> --task <ID>
 ```
 
+Check the plan's width: how many tasks can run at once at the start, and how long the longest
+chain of dependencies is. If fewer than 5 can start together, look again for a split or a
+dependency you can drop; say what limits it if none exists.
+
 Check that each criterion is served by a task, unless it needs no code. Show the plan and the
 slices with `tg list`, `tg graph` and `tg decisions`, and suggest the user watch it in
-`<tg> view --graph <graph>` in another terminal. Don't dispatch until they approve it.
+`<tg> view --graph <graph>` in another terminal. Don't dispatch until they approve it. Once they
+do, and the work has a Linear issue, update it: In Progress, the status section, and the "plan
+agreed" comment ([Keep Linear up to date](#keep-linear-up-to-date)).
 
 ## 3. Dispatch
 
@@ -119,9 +133,10 @@ slices with `tg list`, `tg graph` and `tg decisions`, and suggest the user watch
    `git worktree add ../<repo>-<graph>-<name> -b <graph>/<name> <start>`, where `<start>` is the
    default branch, or the branch of the slice it stacks on. Tasks merge into their slice's
    branch.
-2. **For each task `tg ready` lists**, while fewer than 3 engineers are running (or the user's
-   limit):
-   - `tg set <ID> --state in_progress --owner eng-<ID>`
+2. **For each task `tg ready` lists**, while fewer than 15 agents are running (or the user's
+   limit) and the machine is not overloaded:
+   - `tg set <ID> --state in_progress --owner eng-<ID>`, and `tg note <ID> "pace: dispatched"
+     --by orchestrator`
    - `tg note <ID> "base <sha>" --by orchestrator`, where `<sha>` is the head of its slice's
      branch. The base lives in the graph so a review or a resume can find it.
    - Spawn the engineer with the Agent tool: `isolation: "worktree"`, description `eng <ID>`,
@@ -143,6 +158,9 @@ On each tick:
    and `git -C <worktree> log --oneline <base>..`.
 2. Report to the user in one short block: a line per active task with its state, its latest
    progress and how long it has run, then what happens next. Report even when little has moved.
+   End with a pace line: agents running out of the limit, tasks ready but not dispatched, and
+   tasks waiting for a review. Ready work not dispatched, or a finished task waiting for a
+   reviewer, is a fault: fix it on this tick, not the next.
 3. **A stalled task**, with no new note, commit or changed file for two ticks: message its
    engineer, "Status?". If the next tick still shows nothing, tell the user and propose what
    to do.
@@ -152,7 +170,8 @@ On each tick:
 
 When an engineer's notification arrives, look at what it left before you act:
 
-- **`review`, with a commit and the acceptance met:** review it, as in step 5.
+- **`review`, with a commit and the acceptance met:** `tg note <ID> "pace: review" --by
+  orchestrator`, then review it at once, as in step 5.
 - **`blocked`:** read its note. Decide, or ask the user; record the answer with `tg decide`,
   update the brief, and message the engineer to go on, or replan.
 - **Anything else** (an error, a limit, no state change, a report that contradicts the graph,
@@ -173,7 +192,8 @@ waiting on it.** Otherwise `tg ready` hands out work built on code that isn't me
       Record the new head with `tg set <ID> --head <sha>`. If the rebase changed logic, not
       just context lines, review the new range again.
    2. `git -C <slice worktree> merge --ff-only <task branch>`
-   3. `tg set <ID> --state done --head <sha>`, and note any nits on the task.
+   3. `tg set <ID> --state done --head <sha>`, note any nits on the task, and
+      `tg note <ID> "pace: done" --by orchestrator`.
    4. Dispatch what `tg ready` now lists. If that was the slice's last task, open its PR, as
       in step 6.
 3. **Blocking findings,** in this order:
@@ -207,6 +227,8 @@ to the default branch, and never force-push without `--force-with-lease`.
    the slice's tasks and their briefs, following the repo's PR conventions; for a stacked PR,
    say which PR it stacks on.
 3. `tg set <ID> --pr <n>` for each task in the slice.
+4. Update Linear, if the work has an issue: the PR in the status section, and a "landed"
+   comment.
 
 **Polling**, on every tick, for each open PR: `gh pr view <n> --json state,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision`,
 and its unresolved review threads with `gh api graphql` (`reviewThreads` with `isResolved`
@@ -259,7 +281,8 @@ Then read `tg status`, in this order:
 - **Every criterion is met but tasks remain:** ask the user whether to drop them
   (`tg set <ID> --state dropped`) or finish them.
 - **Done, with no task left:** tell the user, list the PRs and their state, and keep
-  babysitting the open ones until they merge.
+  babysitting the open ones until they merge. If the work has a Linear issue, post the "done" comment, update the
+  status section, and ask the user whether to move it to Done.
 
 Then run the [review against the objective](#review-against-the-objective).
 
@@ -276,7 +299,7 @@ nothing has changed since the last one.
 **How**, in one pass, from what the graph and the PRs already hold:
 
 1. Read `tg status`, `tg decisions` and the notes on tasks finished since the last review.
-2. Ask four questions:
+2. Ask five questions:
    - **Criteria:** is each open criterion served by a task, and checkable now? Which can be
      checked after the latest merge (step 7)?
    - **Drift:** is work being built, or ruled on, that no criterion covers? A ruling that changes
@@ -286,6 +309,9 @@ nothing has changed since the last one.
      nobody owns? Which write-ups, docs or PR descriptions now say something untrue?
    - **Next:** what blocks shipping that no task holds: an approval, a merge order, a deploy, a
      sign-off?
+   - **Pace:** run `pace.py`. Is ready work waiting, are agents fewer than the work allows, or
+     is review the bottleneck? Fix what you can now; keep the rest for the end-of-graph
+     proposals in [Pace](#pace).
 3. Act on the answers, by size:
    - **Inside the agreed objective and small** (a fix task, a doc or PR description brought up to
      date, a test the review asked for): add it to the graph with a brief and dispatch it as
@@ -302,6 +328,77 @@ Favour speed: no subagent for a review unless one question needs a code or data 
 takes more than a few commands. Favour thoroughness where a gap would ship something wrong: a
 rule the user changed that the code, docs or criteria have not caught up with.
 
+## Keep Linear up to date
+
+When the work has a Linear issue, keep it up to date. Keep the issue current without turning it into a log: anyone who opens it should see where
+the work stands in ten seconds. Every word follows the writing-with-extreme-clarity rules.
+
+1. **State.** Move the issue to In Progress when the user approves the plan, if it isn't already.
+   Move it to Done only when the user says yes. Never change any other issue.
+2. **Description: one status section, rewritten in place.** Keep a section headed
+   `## Orchestrator status` as the last thing in the description. Rewrite that section, and only
+   that section, with `save_issue`'s `patch`; never touch the rest of the description. It holds:
+
+   ```
+   ## Orchestrator status
+   Updated <date>. <One sentence: where things stand.>
+   Objective: <the objective>
+   1. ✅ or ⬜ <criterion C1>
+   2. ✅ or ⬜ <criterion C2>
+   Links: <PRs, and the tg view command>
+   Next: <the next step, and who it waits on>
+   ```
+
+   Rewrite it at each milestone below, not on every check-in.
+3. **Comments: critical milestones only,** one comment each, three lines at most:
+   1. The plan is agreed: the objective, the criteria, and how many tasks.
+   2. The work is blocked on someone other than the user, or a finding changes the plan.
+   3. Something lands: a PR opened or merged.
+   4. The work is done: the outcome, and where it lives.
+
+   Progress, check-ins, reviews and fix rounds never go to Linear; they stay in the graph.
+4. **No new issues** unless the user approves each one.
+
+## Pace
+
+Measure how fast the work moves, and make the skill faster each time it runs.
+
+**The record.** The orchestrator writes three notes per task, `pace: dispatched`, `pace: review`
+and `pace: done`, as steps 3 to 5 say. From these, [pace.py](pace.py) reports where the time
+went:
+
+```sh
+python3 <this skill's directory>/pace.py <absolute path to tg> <graph>
+```
+
+It shows wall-clock time, peak and average agents in flight, minutes left idle with ready work
+waiting, and each task's wait before dispatch, time working and time in review.
+
+**When the work is done**, after step 7's last sign-off, and at every review against the
+objective:
+
+1. Run `pace.py` with `--log` at the end of a graph, so the run joins the history in
+   `${XDG_STATE_HOME:-~/.local/state}/tg-orchestrate/pace.jsonl`. Read the last 5 lines of that
+   file to see whether pace is improving.
+2. Find the 3 biggest losses of time. Typical ones: a plan that was a chain, a limit lower than
+   the work allowed, ready work not dispatched, finished work waiting for review, fix rounds
+   from briefs that were unclear, the orchestrator doing slow work itself, waiting on the user.
+3. For each, propose one change to this skill: the exact text to add or change in SKILL.md or
+   prompts.md, and the time it would have saved in this run. Show the proposals to the user
+   and ask which to apply.
+4. Apply the approved ones by editing the skill's files, and add a one-line lesson to
+   [Pace lessons](#pace-lessons) with the date. The skill lives in a git repo: leave the change
+   uncommitted and tell the user, unless they ask you to commit it.
+
+Never edit the skill without the user's yes.
+
+## Pace lessons
+
+Lessons from past runs, newest first. Read them before planning; each one is a rule.
+
+- 2026-12-06: Default to running wide, up to 15 agents. Earlier runs held to 3 and left ready
+  work waiting.
+
 ## Resume
 
 Subagents from an earlier session are gone; the graph and the worktrees are not.
@@ -314,7 +411,8 @@ Subagents from an earlier session are gone; the graph and the worktrees are not.
 3. **A task in `review`:** review `<base>..<head>`, taking the base from its notes.
 4. **A PR round still `in_progress`:** its workflow is gone. Check what reached the PR, set the
    round `done` or `dropped`, and poll again.
-5. Carry on from the step each task is at, and start the check-in timer.
+5. Carry on from the step each task is at, and start the check-in timer. Write
+   `pace: dispatched` notes for any task you re-dispatch.
 
 ## Ask only what is the user's
 
