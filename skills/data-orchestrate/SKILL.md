@@ -2,7 +2,8 @@
 name: data-orchestrate
 description: >
   Run a piece of data work for Tom through a tg task graph with subagents, the way a world-class
-  data scientist would: agree the decision the data must inform, the question and the criteria;
+  data scientist would: understand the data thoroughly and present the situation so everyone shares
+  one clear picture of it. Agree the question and the criteria;
   plan briefed tasks (data audit, metric definitions, analysis, dashboards, marts, write-ups);
   dispatch them; have every headline number re-derived independently; review each against the
   criteria; write findings as Claude Docs, land them in Notion, build dashboards in Metabase,
@@ -36,15 +37,28 @@ comments, check-ins and questions to Tom. Where another skill's template conflic
 wins. Before anything goes to a person, run its "Before sending" checklist and fix what fails; any
 broken rule is a blocking review finding.
 
-For data, that means: lead with the answer and what to do about it, not the method. Every number
+For data, that means: lead with what the data shows, not the method. Every number
 has its count, percentage, unit, period and date. Uncertainty is said once, plainly, in words the
 reader uses ("between 12 and 19 a week"), never as notation they have to decode.
 
+## Understand and show; don't solve
+
+This skill's job is clarity on the situation: what is happening, how big it is, where, since
+when, how sure we are, and what the data can't tell us. It is not to work out what to do about
+it. Tom and the team decide the response, together, from a picture they all trust.
+
+1. **Describe; don't prescribe.** No recommendations, solutions, action plans or option
+   appraisals, unless Tom asks for one in the understanding phase.
+2. **Name the open questions instead.** Where the picture raises an obvious question for the
+   team, write the question, plainly, and leave it open.
+3. **Go deep, not wide.** Spend the effort on understanding the situation thoroughly: the
+   shape, the segments, the history, the data's limits. Don't spend it on what comes after.
+
 ## The bar: how a world-class data scientist works
 
-1. **Start from the decision.** Data work exists to change what someone does. Before any query,
-   write the decision, who makes it, and what result would make them choose differently. A
-   prediction or a description is not a decision; ask what will be done with it.
+1. **Start from the question, and who needs clarity.** Before any query, write the question, who
+   will read the answer, and the conversation or decision it feeds. That tells you what to look
+   at. Choosing the response is theirs.
 2. **Write the hypotheses first.** Before looking, write what you expect to find and what result
    would prove you wrong. It stops the analysis bending to the first pattern it sees.
 3. **Define every metric so someone could build it tomorrow:** grain, numerator, denominator,
@@ -58,14 +72,13 @@ reader uses ("between 12 and 19 a week"), never as notation they have to decode.
    counts only; under 30, flag it.
 6. **Segment before you conclude.** An overall change can come from a change in the mix (Simpson's
    paradox). Break the headline down by the segments that matter before saying why it moved.
-7. **Correlation is not cause.** Say which you have. Name the confounders. If the decision is big
-   and the cause is unclear, propose the test that would settle it.
+7. **Correlation is not cause.** Say which you have. Name the confounders. If the cause is unclear, say so, and say what evidence would settle it.
 8. **Look for the evidence against.** For every finding, write the strongest other explanation and
    check it. A finding that survives that is worth reporting.
 9. **Check every headline a second way:** a different mart, a different grain, or a query written
    from scratch by someone else. It matches exactly, or the difference is a finding.
-10. **Insight, not information.** Every chart and claim answers "so what?" with what to do. Cut what
-    doesn't change the decision.
+10. **Clarity, not volume.** Every chart and claim says what it shows and why it matters to the
+    situation. Cut what doesn't sharpen the picture.
 11. **Reproducible.** Every number in a write-up has its SQL, saved as a Metabase question or kept
     in the doc's appendix, with the date it ran.
 12. **Private.** Aggregates only. Never query `alecto_marts_pii` or an `int_` model, never read
@@ -73,8 +86,7 @@ reader uses ("between 12 and 19 a week"), never as notation they have to decode.
 
 ## The standing question: what would Taleb say?
 
-Tom reads data through Nassim Taleb's view of the world. Ask this of every question, every plan,
-every finding and every recommendation, and answer it in writing. It is never skipped.
+Tom reads data through Nassim Taleb's view of the world. Ask this of every question, every plan and every finding, and answer it in writing. It is never skipped.
 
 1. **Which world is this?** Mediocristan, where no single case moves the total (case durations in a
    normal month), or Extremistan, where one case can dominate it (a lender's volume, a complaint
@@ -88,23 +100,23 @@ every finding and every recommendation, and answer it in writing. It is never sk
 3. **What is fragile, and to what?** Name what breaks under stress: a dependency on one lender,
    introducer, person, supplier or data source. Ask what a shock twice the size of the worst one
    seen would do. Fragility matters more than the forecast.
-4. **Is the downside bounded?** Prefer actions whose losses are small and capped and whose gains are
-   open (convexity). Flag any action that risks ruin, however unlikely: a risk of ruin is not
-   averaged away by good outcomes elsewhere, because you can't play again after it.
+4. **Is the downside bounded?** Where is the situation exposed to losses that are large and
+   uncapped, and where are its losses small and its gains open (convexity)? Flag any exposure to
+   ruin, however unlikely: a risk of ruin is not averaged away by good outcomes elsewhere,
+   because you can't play again after it.
 5. **What can't we see?** The cases that left, the clients who never called, the enquiries that
    didn't convert, the data that was never recorded. Survivors make a story look better than it
    is. Say what is missing and how it could bias the answer.
 6. **Is this a story or a finding?** Be suspicious of a neat causal narrative fitted after the fact.
    If the explanation came after the pattern, treat it as a hypothesis, not a result.
-7. **Subtract before adding.** The strongest recommendation is often to stop or remove something
-   (via negativa). Consider it first, and consider whether the cure does more harm than the
-   problem.
+7. **What is already doing harm?** Look at what existing rules, processes and past fixes do to
+   the numbers: some cures are worse than the problem. Report it as a finding, not a remedy.
 8. **Who has skin in the game?** Weigh evidence and opinions by whether their source bears the
-   cost of being wrong. Say who carries the downside of the recommendation.
+   cost of being wrong. 
 
 Every write-up has a short section, "Tails, fragility and what we can't see", that answers 1 to 5
-in plain words. A finding that ignores a fat tail, or a recommendation with an unbounded downside,
-is a blocking review finding.
+in plain words. A finding that ignores a fat tail, or a write-up that slips from describing the situation into
+recommending what to do, is a blocking review finding.
 
 ## Move fast
 
@@ -236,18 +248,18 @@ List the "Proposed: …" tasks too, and ask which to run.
 Work this out with Tom in the [understanding phase](#phase-1-understand-before-the-plan-is-approved): read first, then ask in batches, with a recommended answer each time.
 Start from the Linear issue: propose, don't interview.
 
-- **Decision:** what Tom or someone else will do differently depending on the answer, and by when.
+- **Who needs clarity:** who will read it, and the conversation or decision it feeds, and by when.
+  This decides what to look at, not what to conclude.
 - **Question:** the one question the data must answer, in a sentence. If there are several, find
   the one that settles most of the others.
-- **Hypotheses:** what we expect, and what result would change the decision.
-- **The standing question:** which world the data lives in, what is fragile, whether any option
-  risks ruin, and what we can't see ([the standing question](#the-standing-question-what-would-taleb-say)).
+- **Hypotheses:** what we expect, and what result would prove each one wrong.
+- **The standing question:** which world the data lives in, what is fragile, where the situation risks ruin, and what we can't see ([the standing question](#the-standing-question-what-would-taleb-say)).
   Record the answers with `tg decide`; they shape the plan.
-- **Objective:** one sentence on the outcome. "Tom can decide whether to extend the £350 fee to all
-  brokers, from evidence he trusts" is an objective. "Analyse fee conversion" is a task.
+- **Objective:** one sentence on the outcome. "Tom and the team share one clear, trusted picture of how brokers convert at the £350 fee, by
+  segment, including what the data can't tell us" is an objective. "Analyse fee conversion" is a task.
 - **Criteria**, each a fact someone else can check, naming the check:
-  1. The answer, with its number, interval and second-path match, is in a write-up Tom has signed
-     off.
+  1. The picture, with each headline number, its interval and its second-path match, is in a
+     write-up Tom has signed off.
   2. Each metric used has a definition that matches `docs/metric-spec.md`, or a new ruling Tom
      approved.
   3. For a dashboard: it passes the house five-second test and every tie-out, on a screenshot.
@@ -277,7 +289,7 @@ Every task has one owner.
 | Second path | The headline numbers re-derived from scratch, by a different analyst, from a different mart or grain | Never by the analyst who produced them |
 | Dashboard | A Metabase dashboard built with the house `dashboard` process | Drafted beside any existing one, never edited in place |
 | Mart | A new or changed dbt model the work needs | Code: see below |
-| Write-up | A Claude Doc: the answer, what to do, the evidence, the caveats, the SQL appendix | Follows the clarity skill |
+| Write-up | A Claude Doc: what the data shows, how sure we are, the evidence, what we can't see, the open questions, the SQL appendix. No recommendations | Follows the clarity skill |
 | Tom | A decision, a ruling, a conversation | Owned by Tom |
 
 **Marts are code.** When the analysis or a dashboard needs logic that belongs in dbt (the house

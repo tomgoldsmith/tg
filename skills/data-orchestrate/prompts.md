@@ -42,7 +42,8 @@ your progress every 3 minutes.
 4. Produce the output where the brief says:
    - Findings: a note on the task with each number as "value (x of n), interval, period, source".
    - A Claude Doc: follow the docs skill; put its link on the task right away with
-     `<tg> note <ID> "doc <link>" --by analyst-<ID>`. Answer and action first; evidence next;
+     `<tg> note <ID> "doc <link>" --by analyst-<ID>`. What the data shows first; how sure we are and the evidence next; the open questions it
+     raises, left open; no recommendations;
      caveats once, plainly; the SQL in an appendix.
    - A dashboard: a draft beside any existing one, never edited in place; its link on the task.
    Stay inside the brief. If you meet something it did not foresee, note it, and handle it if it
@@ -102,7 +103,9 @@ You are reviewing task <ID> in the tg graph <graph>. Its output is at <location>
 2. Load the writing-with-extreme-clarity skill with the Skill tool. Read the output in full, and
    the docs and rulings the brief names.
 3. Review it for:
-   - the decision: does it answer the question the decision needs, with what to do?
+   - the question: does it answer it, with a clear picture of the situation? Does it describe
+     rather than prescribe? A recommendation, solution or action plan the brief didn't ask for
+     is blocking.
    - definitions: does every metric match docs/metric-spec.md and the rulings, or say plainly
      where and why it differs?
    - numbers: re-run the two queries the conclusion rests on, through the Metabase execute_sql
@@ -110,7 +113,7 @@ You are reviewing task <ID> in the tg graph <graph>. Its output is at <location>
    - the standing question (the section of ~/.claude/skills/data-orchestrate/SKILL.md of that
      name): is the distribution's shape checked, the tail reported where it is fat, fragility and
      ruin named, missing data named, and the narrative a finding rather than a story? A finding
-     that ignores a fat tail, or a recommendation with an unbounded downside, is blocking.
+     that ignores a fat tail is blocking.
    - statistics: denominators, intervals, small counts, complete periods, working days, segments
      checked, the other explanation tested, correlation not claimed as cause.
    - privacy: no PII mart, no int_ model, no client rows anywhere in the output.
