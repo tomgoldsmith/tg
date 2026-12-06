@@ -114,7 +114,7 @@ Speed is a goal alongside quality, not a trade against it. Measure it: [Pace](#p
 4. Dispatch a task the moment it is ready. Review an output the moment it is ready.
 5. Keep prompts, messages and check-ins short. The doc holds the content; the graph holds the
    brief.
-6. Settle a blocker at once: decide it, or ask Tom, the moment it appears.
+6. Settle a blocker at once with a [durable decision](#durable-decisions), the moment it appears.
 7. **Watch the clock that matters.** A negotiation has deadlines: the renewal notice date, the
    counterparty's quarter end, the go-live date. Record each with `tg decide` and plan back
    from it.
@@ -148,10 +148,88 @@ Speed is a goal alongside quality, not a trade against it. Measure it: [Pace](#p
    | Landing a finished document | Notion |
    | Telling people what happened | The Linear issue: its state, status section and milestone comments |
 
+## Understand first, then don't stop
+
+Tom answers questions at the start, not in the middle. A question asked mid-run stalls the
+work until Tom comes back, so this skill runs in two phases.
+
+### Phase 1: understand, before the plan is approved
+
+This is the time for every question. Be thorough: the run won't ask again.
+
+1. **Read everything first:** the Linear issue, its comments and links, and everything the work
+   touches: the contract, the correspondence with the counterparty, what we spend and use, and the alternatives. Spawn up to 10 read-only Explore agents at once to do it fast. Ask
+   nothing you could find out yourself.
+2. **Find the forks ahead.** List the decisions the work is likely to need: which terms matter most, what we can give, which asks come first, where a red might be bearable. Write
+   your recommended answer for each.
+3. **Ask them all, in batches.** Use AskUserQuestion, up to 4 questions a call, with your
+   recommendation as the first option. Ask too about what only Tom knows: history, people,
+   preferences.
+4. **Agree the limits:** the walk-away, the budget, the deadlines, and what we will never concede. The run never crosses these without asking.
+5. **Record every answer** with `tg decide "<answer>" --by tom`, and put it in the brief of
+   each task it affects.
+
+Approving the plan is the last question before the run.
+
+### Phase 2: run without asking until the objective is met
+
+Once Tom approves the plan, ask nothing until every criterion is ready to sign off. A
+question that comes up is a decision: make a [durable decision](#durable-decisions) and carry
+on. Check-ins report; they never ask.
+
+What only Tom can do is not a question either. Sending a message, signing, a call and a solicitor's review: each is a task owned by Tom,
+listed in every check-in, while all work that doesn't depend on it carries on.
+
+### Durable decisions
+
+A durable decision records enough for Tom to come back later, see why, and change it. Record
+it in the graph as a live default, which stands until Tom rules on it:
+
+```sh
+tg decide --default --by orchestrator --task <ID> "$(cat <<'EOF'
+<The decision, in one sentence.>
+Inputs: <the facts and their sources, the constraints, and the decisions it rests on (D2)>
+Options: A) <option>: <what it gives and costs>. B) <…>. C) <…>
+Chose: <letter>, because <the reason that settled it>.
+Undo: <what changing it later would cost, and what would make it worth revisiting>
+EOF
+)"
+```
+
+1. **Decide in this order:** the objective and criteria, then Tom's rulings, then the brief.
+   When options are still close, choose the one that is cheapest to undo.
+2. **Record it before acting on it,** then update the briefs it affects.
+3. **Report it in one line** in the next check-in: "Decided D7: <the decision>."
+4. **Choices inside one task's brief** stay with its agent, as a note on the task. A durable
+   decision is one that changes a brief, the plan, a definition, or how a criterion is checked.
+
+The graph panel's Decisions tab highlights every live default. Tom reviews them all at the
+end, in the [decision review](#decision-review).
+
+### The only reasons to stop
+
+Stop and ask mid-run only when going on would:
+
+1. **Cross a limit Tom set:** the scope, the walk-away, the budget, or a decision Tom ruled.
+2. **Make the objective wrong:** the work shows it can't be met, or isn't worth meeting.
+
+Even then, keep every unaffected task running, ask once, and give your recommendation.
+
+### Decision review
+
+When every criterion is ready to check, and before asking for sign-off, show Tom every live
+default from `tg decisions`: its ID, the decision and the reason, one line each. For each one,
+Tom either:
+
+1. **Keeps it:** `tg rule <D> --by tom`.
+2. **Changes it:** record the new choice with `tg decide "<choice>" --by tom`, add the tasks it
+   needs, and run them before sign-off.
+
+List the "Proposed: …" tasks too, and ask which to run.
+
 ## 1. Agree the deal, the objective and the walk-away
 
-Work this out with Tom, one question at a time, using AskUserQuestion when the choices are
-clear. Start from what the Linear issue, the contract and the correspondence already say:
+Work this out with Tom in the [understanding phase](#phase-1-understand-before-the-plan-is-approved): read first, then ask in batches, with a recommended answer each time. Start from what the Linear issue, the contract and the correspondence already say:
 propose, don't interview.
 
 1. **Which side we are on.** Buying (Alecto is the customer), selling (Alecto is the supplier,
@@ -269,24 +347,20 @@ While any specialist or reviewer is running, keep a 3-minute timer: run `sleep 1
 `run_in_background`, and start it again each time it fires. Stop it when none is running.
 
 On each tick, report to Tom in one short block: a line per active task with its state, its
-latest note and how long it has run, then what happens next, then any task waiting on him, then
-the nearest deadline and the days left. End with a pace line: agents running out of the limit,
+latest note and how long it has run, then what happens next, then decisions made since the last tick, one line each, then any task waiting on him, then the nearest deadline and the days left. End with a pace line: agents running out of the limit,
 tasks ready but not dispatched, and tasks waiting for a review. Ready work not dispatched, or a
 finished output waiting for a reviewer, is a fault: fix it on this tick, not the next.
 
-A task with no new note for two ticks: message its specialist "Status?". If the next tick still
-shows nothing, tell Tom and propose what to do.
+A task with no new note for two ticks: message its specialist "Status?". If the next tick still shows nothing, decide what to do (a fresh agent with the resume prompt, a split, or dropping the task), record it as a [durable decision](#durable-decisions), and report it.
 
 When a specialist reports:
 
 1. **`review`, with the output and the acceptance met:** `tg note <ID> "pace: review" --by
    orchestrator`, then review it at once, as in step 5.
-2. **`blocked`:** read its note. Decide, or ask Tom; record the answer with `tg decide`, update
-   the brief, and message the specialist to go on, or replan.
-3. **A red it found:** tell Tom on this tick, in one line: the clause, the risk in pounds, and
-   whether it is a walk-away. Don't wait for the review.
+2. **`blocked`:** read its note. Make a [durable decision](#durable-decisions), update the brief, and message the specialist to go on, or replan.
+3. **A red it found:** report it on this tick, in one line: the clause, the risk in pounds, and whether it crosses the walk-away. It is not a question: the negotiation plan pushes back on it, and only Tom can accept it, at signing. If it crosses the walk-away, it is a [reason to stop](#the-only-reasons-to-stop).
 4. **Anything else:** look at what it left, then message the same specialist once to finish or
-   explain. If it fails again, set the task `blocked`, note why, and tell Tom.
+   explain. If it fails again, make a [durable decision](#durable-decisions): a fresh specialist from a clearer brief, or drop the task.
 
 ## 5. Review and fix
 
@@ -303,23 +377,20 @@ graph records each round.
    waiting on `<ID>` at the fix task (`tg dep add <dependent> <fix ID>`), set `<ID>` done, and
    message the same specialist "Fix task <fix ID>". When it reports, message the same reviewer
    to check the fix.
-4. **A disputed finding:** decide it from the brief, the contract and buying-well.md, or ask Tom,
-   and record the outcome with `tg decide`.
-5. **Fix limit:** after 3 fix rounds on one output still with blocking findings, set the last
-   one `blocked` and ask Tom.
+4. **A disputed finding:** decide it from the brief, the contract and buying-well.md, as a [durable decision](#durable-decisions).
+5. **Fix limit:** after 3 fix rounds on one output still with blocking findings, make a [durable decision](#durable-decisions): accept it with the open findings listed, rework it from a new brief, or drop it.
 
 ## 6. Tom's review, and the negotiation
 
 Before Tom sees an output, read it once yourself as he will, against the clarity checklist. If
 it fails, it goes back as a fix task, whatever the reviewer said.
 
-Send Tom the Claude Doc link with one line on what it is and what you need: read it, choose, or
-approve it. He comments in the doc. Read the comments with the docs tools, add a fix task for
+Tom's review of a document never holds up the run. Put the Claude Doc link in the next check-in with one line on what it is. If he comments before the end, handle the comments; otherwise he reviews it at the end. Read the comments with the docs tools, add a fix task for
 them as in step 5, and reply to each comment in the doc once it is handled.
 
 **Running the negotiation.** Each round with the counterparty is a loop:
 
-1. Tom approves the message. He sends it himself.
+1. The message to send is a task owned by Tom: he reads it and sends it himself. Work that doesn't depend on the reply carries on.
 2. When the reply comes, Tom pastes it or says it is in Gmail. Read it, then add a task: "Read
    <counterparty>'s reply of <date>": what they accepted, refused and proposed, against our
    want, fallback and walk-away for each point.
@@ -340,8 +411,7 @@ Hold these rules in every round:
    offer a live call between their procurement and legal leads and Tom on the points we can't
    accept, and tie any discount to a signing date.
 
-A decision is not made until Tom picks an option. Record his choice with
-`tg decide "<decision>: <option>" --by tom`.
+When work depends on a decision table, take its recommended option as a [durable decision](#durable-decisions) and carry on, unless it crosses a limit Tom set. Tom confirms or changes it in the decision review.
 
 ## 7. Land it
 
@@ -349,8 +419,7 @@ When Tom says the deal is agreed or the output is final:
 
 1. **Decisions** go to Notion Decisions exactly as the traffic-light-decision skill says,
    including the index row.
-2. **The signing summary and the final review** go to the Notion page Tom names. Ask once per
-   graph, then record it with `tg decide "Land documents under <Notion page>" --by tom`. Export
+2. **The signing summary and the final review** go to the Notion page Tom names. Ask in the understanding phase, then record it with `tg decide "Land documents under <Notion page>" --by tom`. Export
    with the Claude Docs `export` tool (`format: "notion"`), then create the page, or update it if
    one with the same title is already there.
 3. **Key dates:** propose a Google Calendar event for each renewal notice date, price review and
@@ -364,8 +433,7 @@ claim something was filed when it wasn't.
 
 ## 8. Meet the criteria
 
-After each output lands, check which criteria can now be checked. Show Tom the evidence and ask
-him to sign it off. Only Tom signs criteria off: record it only after he says yes.
+As each output is done, check which criteria can now be checked, and note the evidence on the graph. When every criterion is ready, run the [decision review](#decision-review), then show Tom all the evidence at once and ask him to sign the criteria off. Only Tom signs criteria off: record it only after he says yes.
 
 ```sh
 tg criterion met C<n> --by tom --evidence "<what showed it>"
@@ -373,8 +441,7 @@ tg criterion met C<n> --by tom --evidence "<what showed it>"
 
 Then read `tg status`:
 
-1. **Every task is done but criteria are open:** the plan has a gap. Plan tasks for it and get
-   Tom's approval, as in step 2.
+1. **Every task is done but criteria are open:** the plan has a gap. Plan tasks for it inside the objective as a [durable decision](#durable-decisions), and run them. Ask only if closing the gap changes the scope.
 2. **Every criterion is met but tasks remain:** ask Tom whether to drop them or finish them.
 3. **Done:** update Linear with the "done" comment and the final status section, and ask Tom
    whether to move the issue to Done. Never change the issue's state without his yes.
@@ -393,8 +460,7 @@ something new, and otherwise every tenth check-in, make one pass over `tg status
    review or Tom the bottleneck? Fix what you can now; keep the rest for the end-of-graph
    proposals in [Pace](#pace).
 
-Small and inside the objective: add the task and say so. A change of scope: add it as a `todo`
-task titled "Proposed: …" and ask Tom. Only Tom can do it: add a task owned by Tom. Report at
+Small and inside the objective: add the task and say so. A change of scope: add it as a `todo` task titled "Proposed: …", don't dispatch it, and keep it for the decision review. Only Tom can do it: add a task owned by Tom. Report at
 most three suggestions; if there are none, say "objective review: nothing new".
 
 ## Keep the guidance current
@@ -489,15 +555,17 @@ Subagents from an earlier session are gone; the graph and the documents are not.
 2. **A task in `in_progress`:** spawn a new specialist with the resume prompt.
 3. **A task in `review`:** review it.
 4. **Documents with Tom:** read their comments for anything new.
-5. **A negotiation in progress:** ask Tom whether the counterparty has replied since the last
-   round.
+5. **A negotiation in progress:** look in Gmail for the counterparty's reply since the last round. If there is none, list the round as waiting on the counterparty.
 6. Carry on from the step each task is at, and start the check-in timer. Write
    `pace: dispatched` notes for any task you re-dispatch.
 
-## Ask only what is Tom's
+## What Tom is asked, and when
 
-Ask Tom for: which side we are on, the need, the budget, the walk-away, the deadlines, the
-criteria, the plan, a choice between options, accepting any red, a dispute the brief doesn't
-settle, history with the counterparty that isn't written down, approval of every message before
-he sends it, where documents land, calendar events, changes to the guidance, and sign-off. Decide
-everything else yourself and say what you decided in the next check-in.
+1. **Before the run:** which side we are on, the need, the budget, the walk-away, the deadlines,
+   the criteria, what we can give in a negotiation, history with the counterparty that isn't
+   written down, where documents land, and the plan.
+2. **During the run:** nothing, except [the only reasons to stop](#the-only-reasons-to-stop).
+   Sending each message to the counterparty is a task owned by Tom, not a question.
+3. **At the end:** the decision review, the signing summary, accepting any red, the "Proposed:
+   …" tasks, calendar events, landing in Notion, positions for the guidance, moving the Linear
+   issue to Done, the pace proposals, and sign-off.

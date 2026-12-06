@@ -40,7 +40,7 @@ it: [Pace](#pace) says how.
   the brief and the repo require run once, before the commit, never part way through.
 - Read what the task needs and no more. Build what the brief asks and no more.
 - Keep prompts, messages and reports short. Git holds the diff; the graph holds the brief.
-- Settle a blocker at once: decide it, or ask the user, the moment it appears.
+- Settle a blocker at once with a [durable decision](#durable-decisions), the moment it appears.
 
 The quality bar does not move: the required checks pass before every commit, and every commit
 is reviewed before it merges.
@@ -56,10 +56,88 @@ is reviewed before it merges.
 - **Resuming:** if the user passed a graph name, or `tg graphs` lists one for this work, go to
   [Resume](#resume).
 
+## Understand first, then don't stop
+
+The user answers questions at the start, not in the middle. A question asked mid-run stalls the
+work until the user comes back, so this skill runs in two phases.
+
+### Phase 1: understand, before the plan is approved
+
+This is the time for every question. Be thorough: the run won't ask again.
+
+1. **Read everything first:** the Linear issue, its comments and links, and everything the work
+   touches: the code, its tests, the docs and the decisions it rests on. Spawn up to 10 read-only Explore agents at once to do it fast. Ask
+   nothing you could find out yourself.
+2. **Find the forks ahead.** List the decisions the work is likely to need: design choices, the data model, edge cases, how each criterion is checked. Write
+   your recommended answer for each.
+3. **Ask them all, in batches.** Use AskUserQuestion, up to 4 questions a call, with your
+   recommendation as the first option. Ask too about what only the user knows: history, people,
+   preferences.
+4. **Agree the limits:** what is in scope, which interfaces must not change, and what may be deployed. The run never crosses these without asking.
+5. **Record every answer** with `tg decide "<answer>" --by <user>`, and put it in the brief of
+   each task it affects.
+
+Approving the plan is the last question before the run.
+
+### Phase 2: run without asking until the objective is met
+
+Once the user approves the plan, ask nothing until every criterion is ready to sign off. A
+question that comes up is a decision: make a [durable decision](#durable-decisions) and carry
+on. Check-ins report; they never ask.
+
+What only the user can do is not a question either. Merging a PR, deploying, and anything that needs another person: each is a task owned by the user,
+listed in every check-in, while all work that doesn't depend on it carries on.
+
+### Durable decisions
+
+A durable decision records enough for the user to come back later, see why, and change it. Record
+it in the graph as a live default, which stands until the user rules on it:
+
+```sh
+tg decide --default --by orchestrator --task <ID> "$(cat <<'EOF'
+<The decision, in one sentence.>
+Inputs: <the facts and their sources, the constraints, and the decisions it rests on (D2)>
+Options: A) <option>: <what it gives and costs>. B) <…>. C) <…>
+Chose: <letter>, because <the reason that settled it>.
+Undo: <what changing it later would cost, and what would make it worth revisiting>
+EOF
+)"
+```
+
+1. **Decide in this order:** the objective and criteria, then the user's rulings, then the brief.
+   When options are still close, choose the one that is cheapest to undo.
+2. **Record it before acting on it,** then update the briefs it affects.
+3. **Report it in one line** in the next check-in: "Decided D7: <the decision>."
+4. **Choices inside one task's brief** stay with its agent, as a note on the task. A durable
+   decision is one that changes a brief, the plan, a definition, or how a criterion is checked.
+
+The graph panel's Decisions tab highlights every live default. The user reviews them all at the
+end, in the [decision review](#decision-review).
+
+### The only reasons to stop
+
+Stop and ask mid-run only when going on would:
+
+1. **Cross a limit the user set:** the scope, an interface that must not change, or a decision the user ruled.
+2. **Make the objective wrong:** the work shows it can't be met, or isn't worth meeting.
+
+Even then, keep every unaffected task running, ask once, and give your recommendation.
+
+### Decision review
+
+When every criterion is ready to check, and before asking for sign-off, show the user every live
+default from `tg decisions`: its ID, the decision and the reason, one line each. For each one,
+the user either:
+
+1. **Keeps it:** `tg rule <D> --by <user>`.
+2. **Changes it:** record the new choice with `tg decide "<choice>" --by <user>`, add the tasks it
+   needs, and run them before sign-off.
+
+List the "Proposed: …" tasks too, and ask which to run.
+
 ## 1. Agree the objective
 
-Work this out with the user, one question at a time, using AskUserQuestion when the choices are
-clear. Don't plan tasks until they have agreed the objective and criteria.
+Work this out with the user in the [understanding phase](#phase-1-understand-before-the-plan-is-approved): read first, then ask in batches, with a recommended answer each time. Don't plan tasks until they have agreed the objective and criteria.
 
 - **Objective:** one sentence on the outcome and for whom, not how it is built. "Customers can
   pay invoices by card" is an objective. "Add a Stripe integration" is a task.
@@ -159,15 +237,14 @@ On each tick:
 1. For each active task, read its latest notes (`tg show <ID>`), `git -C <worktree> status --short`
    and `git -C <worktree> log --oneline <base>..`.
 2. Report to the user in one short block: a line per active task with its state, its latest
-   progress and how long it has run, then what happens next. Report even when little has moved.
+   progress and how long it has run, then what happens next, then decisions made since the last tick, one line each. Report even when little has moved.
    Include the memory line from `tidy.py room`, and act on it as
    [Keep the machine lean](#keep-the-machine-lean) says.
    End with a pace line: agents running out of the limit, tasks ready but not dispatched, and
    tasks waiting for a review. Ready work not dispatched, or a finished task waiting for a
    reviewer, is a fault: fix it on this tick, not the next.
 3. **A stalled task**, with no new note, commit or changed file for two ticks: message its
-   engineer, "Status?". If the next tick still shows nothing, tell the user and propose what
-   to do.
+   engineer, "Status?". If the next tick still shows nothing, decide what to do (a fresh agent with the resume prompt, a split, or dropping the task), record it as a [durable decision](#durable-decisions), and report it.
 4. Poll each open PR, as in step 6, and put a line per PR in the report.
 5. Every tenth tick, or sooner when a trigger in [Review against the objective](#review-against-the-objective)
    fires, run that review.
@@ -176,11 +253,10 @@ When an engineer's notification arrives, look at what it left before you act:
 
 - **`review`, with a commit and the acceptance met:** `tg note <ID> "pace: review" --by
   orchestrator`, then review it at once, as in step 5.
-- **`blocked`:** read its note. Decide, or ask the user; record the answer with `tg decide`,
-  update the brief, and message the engineer to go on, or replan.
+- **`blocked`:** read its note. Make a [durable decision](#durable-decisions), update the brief, and message the engineer to go on, or replan.
 - **Anything else** (an error, a limit, no state change, a report that contradicts the graph,
   acceptance not met): inspect its worktree, then message the same engineer once to finish or
-  explain. If it fails again, set the task `blocked`, note why, and tell the user.
+  explain. If it fails again, make a [durable decision](#durable-decisions): a fresh engineer from a clearer brief, or drop the task.
 
 ## 5. Review, fix, merge
 
@@ -214,10 +290,8 @@ waiting on it.** Otherwise `tg ready` hands out work built on code that isn't me
    5. Message the engineer "Fix task", from prompts.md. When it reports, message the same
       reviewer with the fix's range, `<ID's head>..<fix head>`, and go back to step 2 for the
       fix task.
-4. **A disputed finding:** decide it from the code and the brief, or ask the user, and record
-   the outcome with `tg decide`.
-5. **Fix limit:** after 3 fix tasks in one chain still with blocking findings, set the last
-   one `blocked`, note why, and ask the user.
+4. **A disputed finding:** decide it from the code and the brief, as a [durable decision](#durable-decisions).
+5. **Fix limit:** after 3 fix tasks in one chain still with blocking findings, make a [durable decision](#durable-decisions): rework the task from a new brief, split it, or drop it.
 
 ## 6. Open and babysit the PRs
 
@@ -273,9 +347,7 @@ branch, and push. Stop polling a PR once it is merged or closed. Once merged or 
 
 ## 7. Meet the criteria
 
-After each merge, check which criteria can now be checked. Run the check the criterion names,
-or have a subagent run it, then show the user the evidence and ask them to sign it off. Only
-the user signs criteria off: record it only after they say yes.
+After each merge, check which criteria can now be checked. Run the check the criterion names, or have a subagent run it, and note the evidence on the graph. When every criterion is ready, run the [decision review](#decision-review), then show the user all the evidence at once and ask them to sign the criteria off. Only the user signs criteria off: record it only after they say yes.
 
 ```sh
 tg criterion met C<n> --by <user> --evidence "<what showed it>"
@@ -283,8 +355,7 @@ tg criterion met C<n> --by <user> --evidence "<what showed it>"
 
 Then read `tg status`, in this order:
 
-- **Every task is done but criteria are open:** the plan has a gap. Plan tasks for it and get
-  the user's approval, as in step 2.
+- **Every task is done but criteria are open:** the plan has a gap. Plan tasks for it inside the objective as a [durable decision](#durable-decisions), and run them. Ask only if closing the gap changes the scope.
 - **Every criterion is met but tasks remain:** ask the user whether to drop them
   (`tg set <ID> --state dropped`) or finish them.
 - **Done, with no task left:** tell the user, list the PRs and their state, and keep
@@ -324,8 +395,7 @@ nothing has changed since the last one.
      date, a test the review asked for): add it to the graph with a brief and dispatch it as
      usual. Say so in the next check-in.
    - **A change of scope** (a new criterion, a new slice or PR, dropping a task, anything that
-     changes what the user will get): add it as a `todo` task titled "Proposed: …", don't
-     dispatch it, and ask the user in the next check-in.
+     changes what the user will get): add it as a `todo` task titled "Proposed: …", don't dispatch it, and keep it for the decision review.
    - **Something only the user can do** (an approval, a sign-off, a conversation with a person):
      add or update a task owned by the user, and list it.
 4. Report at most three suggestions, most important first, each one line with what it unblocks.
@@ -452,8 +522,11 @@ Subagents from an earlier session are gone; the graph and the worktrees are not.
 5. Carry on from the step each task is at, and start the check-in timer. Write
    `pace: dispatched` notes for any task you re-dispatch.
 
-## Ask only what is the user's
+## What the user is asked, and when
 
-Ask the user for: the objective, the criteria, the plan, a dispute the brief doesn't settle, a
-stalled or failing task you can't recover, PR feedback you can't resolve, and sign-off. Decide everything else
-yourself and say what you decided in the next check-in.
+1. **Before the run:** the objective, the criteria, the limits, the decisions you can see ahead,
+   context that isn't written down, and the plan.
+2. **During the run:** nothing, except [the only reasons to stop](#the-only-reasons-to-stop).
+   PR feedback you can't resolve becomes a durable decision or a task owned by the user.
+3. **At the end:** the decision review, the "Proposed: …" tasks, moving the Linear issue to
+   Done, the pace proposals, and sign-off.

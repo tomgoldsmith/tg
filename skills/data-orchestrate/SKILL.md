@@ -49,8 +49,7 @@ reader uses ("between 12 and 19 a week"), never as notation they have to decode.
    would prove you wrong. It stops the analysis bending to the first pattern it sees.
 3. **Define every metric so someone could build it tomorrow:** grain, numerator, denominator,
    window, exclusions, source. Use the repo's `docs/metric-spec.md`, `docs/entities.md`,
-   `docs/decisions/` and the Metabase glossary; a definition that contradicts a ruling there needs
-   Tom's yes.
+   `docs/decisions/` and the Metabase glossary; a definition that contradicts a ruling there is a [durable decision](#durable-decisions), flagged in the write-up, for Tom to review at the end.
 4. **Trust the data before using it.** Check freshness, completeness against the source, duplicates,
    nulls, settled periods, and whether the pipeline changed (catalogue versions, backfills). A
    change that lines up with a pipeline change is the pipeline, not the business.
@@ -122,7 +121,7 @@ Speed is a goal alongside quality, not a trade against it. Measure it: [Pace](#p
 - Dispatch a task the moment it is ready; review a result the moment it lands.
 - Keep queries cheap: filter on partitions, select only the columns needed, aggregate in the
   warehouse.
-- Settle a blocker at once: decide it, or ask Tom, the moment it appears.
+- Settle a blocker at once with a [durable decision](#durable-decisions), the moment it appears.
 
 ## Before you start
 
@@ -132,7 +131,7 @@ Speed is a goal alongside quality, not a trade against it. Measure it: [Pace](#p
   - `statistical-analysis` and `sql-queries` load on their own when relevant.
   - `dashboard` is user-invoked, so you can't call it with the Skill tool: read
     `.claude/skills/dashboard/SKILL.md` and its references, and follow its seven phases yourself.
-  - The house skills sometimes say to ask a named teammate. When Tom runs this skill, ask Tom.
+  - The house skills sometimes say to ask a named teammate. Ask Tom in the understanding phase; during the run, make a [durable decision](#durable-decisions).
 - **tg:** find the binary with `command -v tg || ls ~/.cargo/bin/tg`. In this skill, `tg` stands
   for `<absolute path to tg> --graph <graph>`.
 - **The Linear issue:** every piece of work has one. Read it, its comments and its links.
@@ -151,9 +150,88 @@ Speed is a goal alongside quality, not a trade against it. Measure it: [Pace](#p
   | How good teams measure this | Lenny's archive (`search_content`, then `read_excerpt`) |
   | Write-ups | Claude Docs, following the docs skill; landed in Notion |
 
+## Understand first, then don't stop
+
+Tom answers questions at the start, not in the middle. A question asked mid-run stalls the
+work until Tom comes back, so this skill runs in two phases.
+
+### Phase 1: understand, before the plan is approved
+
+This is the time for every question. Be thorough: the run won't ask again.
+
+1. **Read everything first:** the Linear issue, its comments and links, and everything the work
+   touches: the marts, the definitions and rulings in docs/, and past analyses and dashboards. Spawn up to 10 read-only Explore agents at once to do it fast. Ask
+   nothing you could find out yourself.
+2. **Find the forks ahead.** List the decisions the work is likely to need: metric definitions, which data to trust, the segments, what size of effect counts. Write
+   your recommended answer for each.
+3. **Ask them all, in batches.** Use AskUserQuestion, up to 4 questions a call, with your
+   recommendation as the first option. Ask too about what only Tom knows: history, people,
+   preferences.
+4. **Agree the limits:** what is in scope, which definitions are fixed, and where write-ups and dashboards go. The run never crosses these without asking.
+5. **Record every answer** with `tg decide "<answer>" --by tom`, and put it in the brief of
+   each task it affects.
+
+Approving the plan is the last question before the run.
+
+### Phase 2: run without asking until the objective is met
+
+Once Tom approves the plan, ask nothing until every criterion is ready to sign off. A
+question that comes up is a decision: make a [durable decision](#durable-decisions) and carry
+on. Check-ins report; they never ask.
+
+What only Tom can do is not a question either. Promoting a dashboard, and a new file in docs/decisions/: each is a task owned by Tom,
+listed in every check-in, while all work that doesn't depend on it carries on.
+
+### Durable decisions
+
+A durable decision records enough for Tom to come back later, see why, and change it. Record
+it in the graph as a live default, which stands until Tom rules on it:
+
+```sh
+tg decide --default --by orchestrator --task <ID> "$(cat <<'EOF'
+<The decision, in one sentence.>
+Inputs: <the facts and their sources, the constraints, and the decisions it rests on (D2)>
+Options: A) <option>: <what it gives and costs>. B) <…>. C) <…>
+Chose: <letter>, because <the reason that settled it>.
+Undo: <what changing it later would cost, and what would make it worth revisiting>
+EOF
+)"
+```
+
+1. **Decide in this order:** the objective and criteria, then Tom's rulings, then the brief.
+   When options are still close, choose the one that is cheapest to undo.
+2. **Record it before acting on it,** then update the briefs it affects.
+3. **Report it in one line** in the next check-in: "Decided D7: <the decision>."
+4. **Choices inside one task's brief** stay with its agent, as a note on the task. A durable
+   decision is one that changes a brief, the plan, a definition, or how a criterion is checked.
+
+The graph panel's Decisions tab highlights every live default. Tom reviews them all at the
+end, in the [decision review](#decision-review).
+
+### The only reasons to stop
+
+Stop and ask mid-run only when going on would:
+
+1. **Cross a limit Tom set:** the scope, a fixed definition, or a decision Tom ruled.
+2. **Make the objective wrong:** the work shows it can't be met, or isn't worth meeting.
+
+Even then, keep every unaffected task running, ask once, and give your recommendation.
+
+### Decision review
+
+When every criterion is ready to check, and before asking for sign-off, show Tom every live
+default from `tg decisions`: its ID, the decision and the reason, one line each. For each one,
+Tom either:
+
+1. **Keeps it:** `tg rule <D> --by tom`.
+2. **Changes it:** record the new choice with `tg decide "<choice>" --by tom`, add the tasks it
+   needs, and run them before sign-off.
+
+List the "Proposed: …" tasks too, and ask which to run.
+
 ## 1. Agree the decision, the question and the criteria
 
-Work this out with Tom, one question at a time, using AskUserQuestion when the choices are clear.
+Work this out with Tom in the [understanding phase](#phase-1-understand-before-the-plan-is-approved): read first, then ask in batches, with a recommended answer each time.
 Start from the Linear issue: propose, don't interview.
 
 - **Decision:** what Tom or someone else will do differently depending on the answer, and by when.
@@ -245,24 +323,21 @@ While any agent is running, keep a 3-minute timer: `sleep 180` with Bash `run_in
 started again each time it fires.
 
 On each tick, report to Tom in one short block: a line per active task with its state, its latest
-note and how long it has run; what happens next; any task waiting on him. End with a pace line:
+note and how long it has run; what happens next; decisions made since the last tick, one line each; any task waiting on him. End with a pace line:
 agents running out of the limit, tasks ready but not dispatched, tasks waiting for review. Ready
 work not dispatched, or a result waiting for a reviewer, is a fault: fix it on this tick.
 
-A task with no new note for two ticks: message its analyst "Status?". If the next tick still shows
-nothing, tell Tom and propose what to do.
+A task with no new note for two ticks: message its analyst "Status?". If the next tick still shows nothing, decide what to do (a fresh agent with the resume prompt, a split, or dropping the task), record it as a [durable decision](#durable-decisions), and report it.
 
 When an analyst reports:
 
 - **`review`, with the output and the acceptance met:** `tg note <ID> "pace: review" --by
   orchestrator`, then review it at once, as in step 5.
-- **An audit that fails:** stop the tasks that depend on that data, tell Tom what is wrong and
-  what it changes, and replan. If it changes the plan, it is a Linear milestone.
+- **An audit that fails:** stop the tasks that depend on that data, make a [durable decision](#durable-decisions) on how to go on (another source, a narrower question, or a fix to the data), report it, and replan. If it changes the plan, it is a Linear milestone.
 - **A finding that changes the plan** (a hypothesis falls, a segment behaves differently): add the
   tasks it calls for, as "Proposed: …" if they change scope.
-- **`blocked`:** decide, or ask Tom; record it with `tg decide`, update the brief, and go on.
-- **Anything else:** look at what it left, message the same analyst once, and if it fails again
-  set the task `blocked` and tell Tom.
+- **`blocked`:** make a [durable decision](#durable-decisions), update the brief, and go on.
+- **Anything else:** look at what it left, message the same analyst once, and if it fails again make a [durable decision](#durable-decisions): a fresh analyst from a clearer brief, or drop the task.
 
 ## 5. Review and fix
 
@@ -276,17 +351,14 @@ Every result is reviewed by a reviewer, never its author.
    "Fix task <fix ID>", and when it reports, message the same reviewer to check the fix.
 4. **Two paths that don't match:** this is a finding, not a nit. Find out why before anything
    built on the number goes further.
-5. **Fix limit:** after 3 fix rounds still with blocking findings, set it `blocked` and ask Tom.
+5. **Fix limit:** after 3 fix rounds still with blocking findings, make a [durable decision](#durable-decisions): accept it with the open findings stated, rework it from a new brief, or drop it.
 
 ## 6. Tom's review
 
 Before Tom sees a write-up or a dashboard, read it once yourself as he will, against the clarity
 checklist and the five-second test. If it fails, it goes back as a fix task.
 
-Send Tom the link with one line on what it is and what you need: read it, rule on a definition, or
-approve it. He comments in the doc. Read the comments, add a fix task for them, and reply to each
-once handled. A new metric definition is not settled until Tom approves it: record it with
-`tg decide "<definition>" --by tom`, and propose the matching file for `docs/decisions/`.
+Tom's review never holds up the run. Put the link in the next check-in with one line on what it is. If he comments before the end, add a fix task for the comments and reply to each once handled; otherwise he reviews it at the end. A new metric definition is a [durable decision](#durable-decisions) until Tom rules on it in the decision review; then record his ruling with `tg decide "<definition>" --by tom`, and propose the matching file for `docs/decisions/`.
 
 ## 7. Land it
 
@@ -307,14 +379,13 @@ filed or built when it wasn't.
 
 ## 8. Meet the criteria
 
-After each piece lands, show Tom the evidence for the criteria it serves and ask him to sign them
-off. Only Tom signs criteria off.
+As each piece is done, note on the graph the evidence for the criteria it serves. When every criterion is ready, run the [decision review](#decision-review), then show Tom all the evidence at once and ask him to sign the criteria off. Only Tom signs criteria off.
 
 ```sh
 tg criterion met C<n> --by tom --evidence "<what showed it>"
 ```
 
-Then read `tg status`. Every task done but criteria open: plan the gap. Every criterion met but
+Then read `tg status`. Every task done but criteria open: plan the gap inside the objective as a [durable decision](#durable-decisions), and run it. Every criterion met but
 tasks remain: ask Tom whether to drop them. Done: update Linear with the "done" comment and
 the final status section, and ask Tom whether to move it to Done. Never change the issue's state without his yes.
 
@@ -331,8 +402,7 @@ over `tg status`, `tg decisions` and the latest notes:
 5. **Pace:** run `pace.py`. Is ready work waiting, are agents fewer than the work allows, or is
    review the bottleneck? Fix what you can now.
 
-Small and inside the objective: add the task and say so. A change of scope: add it as "Proposed: …"
-and ask Tom. Report at most three suggestions; if there are none, say "objective review: nothing
+Small and inside the objective: add the task and say so. A change of scope: add it as "Proposed: …", don't dispatch it, and keep it for the decision review. Report at most three suggestions; if there are none, say "objective review: nothing
 new".
 
 ## Keep Linear up to date
@@ -407,9 +477,12 @@ Lessons from past runs, newest first. Read them before planning; each one is a r
 5. Carry on from the step each task is at, start the check-in timer, and write
    `pace: dispatched` notes for any task you re-dispatch.
 
-## Ask only what is Tom's
+## What Tom is asked, and when
 
-Ask Tom for: the decision, the question, the criteria, the plan, a metric definition or ruling, a
-failed audit's consequences, context that isn't written down, a stalled task you can't recover,
-where write-ups land, promoting a dashboard, and sign-off. Decide everything else yourself and say
-what you decided in the next check-in.
+1. **Before the run:** the decision, the question, the criteria, the limits, the definitions and
+   rulings you can see ahead, context that isn't written down, where write-ups land, and the
+   plan.
+2. **During the run:** nothing, except [the only reasons to stop](#the-only-reasons-to-stop).
+3. **At the end:** the decision review, the write-ups and dashboards, the "Proposed: …" tasks,
+   new definitions for `docs/decisions/`, promoting a dashboard, moving the Linear issue to
+   Done, the pace proposals, and sign-off.
