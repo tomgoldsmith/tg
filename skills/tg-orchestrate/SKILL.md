@@ -36,14 +36,16 @@ it: [Pace](#pace) says how.
   collide.
 - Dispatch a task the moment it is ready; never wait to batch. Review a commit the moment it
   lands, while the other engineers keep working.
-- Engineers run only the tests for the code they are changing while they build. The full checks
-  the brief and the repo require run once, before the commit, never part way through.
+- **Test once per PR, not per change.** Engineers write the tests the brief asks for, but don't
+  run tests or repo checks while they build or before they commit. The full checks run once, in
+  the slice's worktree, just before its PR is pushed ([step 6](#6-open-and-babysit-the-prs)).
+  A failure there becomes a fix task, whose engineer runs only the failing tests.
 - Read what the task needs and no more. Build what the brief asks and no more.
 - Keep prompts, messages and reports short. Git holds the diff; the graph holds the brief.
 - Settle a blocker at once with a [durable decision](#durable-decisions), the moment it appears.
 
-The quality bar does not move: the required checks pass before every commit, and every commit
-is reviewed before it merges.
+The quality bar does not move: the required checks pass before every PR is pushed, and every
+commit is reviewed before it merges.
 
 ## Choose a model for each agent
 
@@ -322,8 +324,10 @@ to the default branch, and never force-push without `--force-with-lease`.
 
 **Opening a slice's PR**, once all its tasks are done:
 
-1. In the slice's worktree, run once the full checks the repo requires before a push. If they
-   fail, add a fix task for the failure to the slice, and come back when it is merged.
+1. In the slice's worktree, run the full checks the repo requires before a push, once: this is
+   the first time the slice's tests run. If they fail, add one fix task per failing area to
+   the slice, with the failing test names and output in its brief, dispatch them, and come back
+   when they are merged. Then run the checks once more.
 2. `git -C <slice worktree> push -u origin <graph>/<name>`, then `gh pr create` with the base
    it stacks on: the default branch, or the lower slice's branch. Write the title and body from
    the slice's tasks and their briefs, following the repo's PR conventions; for a stacked PR,
@@ -523,6 +527,8 @@ Never edit the skill without the user's yes.
 
 Lessons from past runs, newest first. Read them before planning; each one is a rule.
 
+- 2026-12-06: Tests and repo checks run once per PR, before it is pushed, not after each change.
+  Running them per commit cost time and memory and the user didn't want them.
 - 2026-12-06: In the alecto repo on the 15 GB laptop, 5 engineers building and testing at once
   ran out of memory and the session was killed. Check `tidy.py room` before every dispatch;
   expect about 4 engineers at a time there, and stop each task's processes when it finishes.
