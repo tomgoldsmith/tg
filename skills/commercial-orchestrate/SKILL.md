@@ -163,8 +163,10 @@ This is the time for every question. Be thorough: the run won't ask again.
 2. **Find the forks ahead.** List the decisions the work is likely to need: which terms matter most, what we can give, which asks come first, where a red might be bearable. Write
    your recommended answer for each.
 3. **Ask them all, in batches.** Use AskUserQuestion, up to 4 questions a call, with your
-   recommendation as the first option. Ask too about what only Tom knows: history, people,
-   preferences.
+   recommendation as the first option. Ask too about what only Tom knows: history, people, preferences.
+   Ask only about outcomes Tom cares about, never the mechanics of getting there:
+   how something is built, deployed, rendered or sequenced is yours to decide, or to
+   leave for a later task.
 4. **Agree the limits:** the walk-away, the budget, the deadlines, and what we will never concede. The run never crosses these without asking.
 5. **Record every answer** with `tg decide "<answer>" --by tom`, and put it in the brief of
    each task it affects.

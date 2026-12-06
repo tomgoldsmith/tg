@@ -121,8 +121,10 @@ This is the time for every question. Be thorough: the run won't ask again.
 2. **Find the forks ahead.** List the decisions the work is likely to need: the questions each document will raise, the options a decision will weigh, which numbers to trust. Write
    your recommended answer for each.
 3. **Ask them all, in batches.** Use AskUserQuestion, up to 4 questions a call, with your
-   recommendation as the first option. Ask too about what only Tom knows: history, people,
-   preferences.
+   recommendation as the first option. Ask too about what only Tom knows: history, people, preferences.
+   Ask only about outcomes Tom cares about, never the mechanics of getting there:
+   how something is built, deployed, rendered or sequenced is yours to decide, or to
+   leave for a later task.
 4. **Agree the limits:** what is in and out of scope, who the documents are for, and what must not change. The run never crosses these without asking.
 5. **Record every answer** with `tg decide "<answer>" --by tom`, and put it in the brief of
    each task it affects.

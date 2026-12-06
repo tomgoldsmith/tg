@@ -71,8 +71,10 @@ This is the time for every question. Be thorough: the run won't ask again.
 2. **Find the forks ahead.** List the decisions the work is likely to need: design choices, the data model, edge cases, how each criterion is checked. Write
    your recommended answer for each.
 3. **Ask them all, in batches.** Use AskUserQuestion, up to 4 questions a call, with your
-   recommendation as the first option. Ask too about what only the user knows: history, people,
-   preferences.
+   recommendation as the first option. Ask too about what only the user knows: history, people, preferences.
+   Ask only about outcomes the user cares about, never the mechanics of getting there:
+   how something is built, deployed, rendered or sequenced is yours to decide, or to
+   leave for a later task.
 4. **Agree the limits:** what is in scope, which interfaces must not change, and what may be deployed. The run never crosses these without asking.
 5. **Record every answer** with `tg decide "<answer>" --by <user>`, and put it in the brief of
    each task it affects.
