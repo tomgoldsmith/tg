@@ -113,6 +113,10 @@ Speed is a goal alongside quality, not a trade against it. Measure it: [Pace](#p
 
 - **Run wide.** Up to 15 agents at once (analysts and reviewers together), or Tom's limit. Queries
   on different questions don't collide. If work is ready and a slot is free, it runs now.
+- **Within the machine's memory.** Before each dispatch, run
+  `python3 ~/.claude/skills/tg-orchestrate/tidy.py room --need 0.5`, and hold dispatch while it
+  says there is no room (exit 1). Running out of memory kills the whole session. Mart tasks are code: they follow tg-orchestrate's
+  "Keep the machine lean" section in full, with its 2 GB estimate and worktree clean-up.
 - **Plan wide.** Split by question, by segment or by source, so audits, analyses and checks run in
   parallel. Add a dependency only where a task needs another's output.
 - Dispatch a task the moment it is ready; review a result the moment it lands.

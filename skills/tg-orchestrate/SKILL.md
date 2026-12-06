@@ -25,10 +25,12 @@ feedback is handled by the workflow [pr-pass.js](pr-pass.js), in this skill's di
 Speed is a goal alongside quality, not a trade against it. Push it on every step, and measure
 it: [Pace](#pace) says how.
 
-- **Run wide.** Up to 15 agents at once (engineers and reviewers together), or the user's limit.
-  Three at a time is too cautious: if work is ready and a slot is free, it runs now. Hold back
-  only when tasks would edit the same code, or the machine is overloaded (the 1-minute load in
-  `uptime` above twice `nproc`).
+- **Run wide, within the machine's memory.** Up to 15 agents at once (engineers and reviewers
+  together), or the user's limit. Three at a time is too cautious: if work is ready, a slot is
+  free and there is memory for it, it runs now. Hold back only when tasks would edit the same
+  code, or [the machine](#keep-the-machine-lean) has no room. Memory, not the agent limit, is
+  usually what caps code work: on 2026-12-06, five engineers building a large TypeScript repo
+  on a 15 GB laptop ran it out of memory, and the system killed the whole session.
 - **Plan wide.** A graph that is a long chain can't run in parallel. Add a dependency only where
   a task needs another's output, and split along file and module boundaries so tasks don't
   collide.
@@ -134,7 +136,7 @@ agreed" comment ([Keep Linear up to date](#keep-linear-up-to-date)).
    default branch, or the branch of the slice it stacks on. Tasks merge into their slice's
    branch.
 2. **For each task `tg ready` lists**, while fewer than 15 agents are running (or the user's
-   limit) and the machine is not overloaded:
+   limit) and `python3 <this skill's directory>/tidy.py room` says there is room (exit 0):
    - `tg set <ID> --state in_progress --owner eng-<ID>`, and `tg note <ID> "pace: dispatched"
      --by orchestrator`
    - `tg note <ID> "base <sha>" --by orchestrator`, where `<sha>` is the head of its slice's
@@ -158,6 +160,8 @@ On each tick:
    and `git -C <worktree> log --oneline <base>..`.
 2. Report to the user in one short block: a line per active task with its state, its latest
    progress and how long it has run, then what happens next. Report even when little has moved.
+   Include the memory line from `tidy.py room`, and act on it as
+   [Keep the machine lean](#keep-the-machine-lean) says.
    End with a pace line: agents running out of the limit, tasks ready but not dispatched, and
    tasks waiting for a review. Ready work not dispatched, or a finished task waiting for a
    reviewer, is a fault: fix it on this tick, not the next.
@@ -194,7 +198,9 @@ waiting on it.** Otherwise `tg ready` hands out work built on code that isn't me
    2. `git -C <slice worktree> merge --ff-only <task branch>`
    3. `tg set <ID> --state done --head <sha>`, note any nits on the task, and
       `tg note <ID> "pace: done" --by orchestrator`.
-   4. Dispatch what `tg ready` now lists. If that was the slice's last task, open its PR, as
+   4. Free what the task held: `tidy.py stop <its worktree>`, then
+      `git worktree remove <its worktree>` once its branch is merged into the slice. Then
+      dispatch what `tg ready` now lists. If that was the slice's last task, open its PR, as
       in step 6.
 3. **Blocking findings,** in this order:
    1. `tg add "Fix <ID> review findings" --dep <ID> --brief-file -`, with a brief that holds
@@ -262,7 +268,8 @@ there is an item for the next pass.
 
 **When a PR merges**, note it on the slice's tasks. Retarget each PR stacked on it to the
 default branch (`gh pr edit <n> --base <default branch>`), rebase its branch onto the default
-branch, and push. Stop polling a PR once it is merged or closed.
+branch, and push. Stop polling a PR once it is merged or closed. Once merged or closed,
+`tidy.py stop` its slice worktree and remove it with `git worktree remove`.
 
 ## 7. Meet the criteria
 
@@ -359,6 +366,34 @@ the work stands in ten seconds. Every word follows the writing-with-extreme-clar
    Progress, check-ins, reviews and fix rounds never go to Linear; they stay in the graph.
 4. **No new issues** unless the user approves each one.
 
+## Keep the machine lean
+
+Agents share one machine. Running out of memory kills the whole session, orchestrator included,
+so memory is checked before work starts and freed as soon as work ends.
+
+```sh
+python3 <this skill's directory>/tidy.py room [--need <GB>]   # exit 0: room for one more engineer
+python3 <this skill's directory>/tidy.py stop <worktree>...   # end what is still running there
+```
+
+1. **Before each dispatch,** run `tidy.py room`. It wants the engineer's estimate plus a 3 GB
+   reserve free, and memory pressure under 10%. The estimate defaults to 2 GB, right for a
+   large JavaScript or TypeScript repo; pass `--need 1` for a small one. Reviewers need little
+   memory and don't need the check.
+2. **On every check-in tick,** read the same line. When there is no room:
+   1. Dispatch nothing new until there is.
+   2. Free memory first: `tidy.py stop` every worktree whose task is done or in review, so no
+      watcher, dev server or background shell outlives its task.
+   3. If free memory is under 2 GB or pressure is over 25%, message the most recently
+      dispatched engineer "Pause", and tell the user. Message it "Resume" once there is room.
+3. **When a task finishes** (merged, dropped, or replaced by a fix task), `tidy.py stop` its
+   worktree. Remove the worktree once its branch is merged: it is disk, and its tooling
+   caches can be large.
+4. **When the graph is done,** `tidy.py stop` every worktree the graph made, remove those whose
+   branches are merged, and list any left with the reason.
+5. **Learn the estimate.** If memory ran short at a count of engineers, record that count for
+   this repo and machine in [Pace lessons](#pace-lessons), so the next plan sizes to it.
+
 ## Pace
 
 Measure how fast the work moves, and make the skill faster each time it runs.
@@ -396,6 +431,9 @@ Never edit the skill without the user's yes.
 
 Lessons from past runs, newest first. Read them before planning; each one is a rule.
 
+- 2026-12-06: In the alecto repo on the 15 GB laptop, 5 engineers building and testing at once
+  ran out of memory and the session was killed. Check `tidy.py room` before every dispatch;
+  expect about 4 engineers at a time there, and stop each task's processes when it finishes.
 - 2026-12-06: Default to running wide, up to 15 agents. Earlier runs held to 3 and left ready
   work waiting.
 

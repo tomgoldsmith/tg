@@ -70,6 +70,9 @@ Speed is a goal alongside quality, not a trade against it. Measure it: [Pace](#p
 - **Run wide.** Up to 15 agents at once (analysts and reviewers together), or Tom's limit.
   Three at a time is too cautious: research, drafting and review of separate documents rarely
   collide, so if work is ready and a slot is free, it runs now.
+- **Within the machine's memory.** Before each dispatch, run
+  `python3 ~/.claude/skills/tg-orchestrate/tidy.py room --need 0.5`, and hold dispatch while it
+  says there is no room (exit 1). Running out of memory kills the whole session.
 - **Plan wide.** Add a dependency only where a task needs another's output. Research into
   separate questions runs in parallel; split a big research task by source or by question.
 - Dispatch a task the moment it is ready; never wait to batch. Review a document the moment it

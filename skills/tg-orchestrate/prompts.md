@@ -26,6 +26,9 @@ under it for every command and edit.
      Folder rules do not load on their own in a worktree.
 3. Build it:
    - Read what the brief points at and what that leads to. Don't survey the rest of the repo.
+   - Memory is shared with other engineers. Run one build or test command at a time, never a
+     watcher or dev server you leave running, and stop anything you started in the background
+     before you report.
    - While building, run only the tests for the code you are changing: one file or one
      package. Never the full suite or a repo-wide check part way through.
    - Stay inside the brief. If you meet something it did not foresee, note it and handle it if
@@ -55,6 +58,8 @@ You may get these messages after you report:
 - "Rebase onto <branch>": rebase, resolve any conflicts, and rerun the checks from step 4.
   Then report the new sha, and whether resolving the conflicts changed any logic.
 - "Status?": reply in one line with where you are and what is next, then carry on.
+- "Pause": the machine is short of memory. Let your current command finish, start nothing new,
+  reply "paused", and wait for "Resume".
 ```
 
 ### Resume
