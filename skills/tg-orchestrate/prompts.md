@@ -29,6 +29,9 @@ under it for every command and edit.
    - Memory is shared with other engineers. Run one build or test command at a time, never a
      watcher or dev server you leave running, and stop anything you started in the background
      before you report.
+   - Cap test runners and builds at 2 workers: vitest and jest `--maxWorkers=2`, turbo
+     `--concurrency=2`, or the repo's own setting for it. Each extra worker holds its own copy
+     of the code in memory.
    - While building, run only the tests for the code you are changing: one file or one
      package. Never the full suite or a repo-wide check part way through.
    - Stay inside the brief. If you meet something it did not foresee, note it and handle it if
