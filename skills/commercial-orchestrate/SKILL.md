@@ -119,6 +119,24 @@ Speed is a goal alongside quality, not a trade against it. Measure it: [Pace](#p
    counterparty's quarter end, the go-live date. Record each with `tg decide` and plan back
    from it.
 
+## Choose a model for each agent
+
+The orchestrator runs on Fable: planning, deciding and reviewing the whole need its judgement.
+Each agent it starts runs on Opus or Sonnet, chosen per task. Set `model` on every Agent call,
+always: an agent started without one copies the orchestrator's model, so every agent would
+run on Fable.
+
+1. **Opus, the default:** any task that needs judgement. A clause review, a data and security check, a negotiation plan, a redline, a message to the counterparty. Every reviewer and every
+   fix task runs on Opus.
+2. **Sonnet, for a simple task:** a clear brief, little judgement, and cheap to redo if it comes
+   back wrong. Pulling the key terms into a table, listing a vendor's published prices and certifications, a cost sum from figures already agreed, collecting dates into the signing summary. The read-only Explore agents in the understanding phase run on
+   Sonnet too.
+3. **When in doubt, Opus.** A Sonnet task that fails its review gets its fix task on Opus.
+4. **Fable only for the orchestrator,** unless Tom asks for it on a task.
+
+Choose at planning: each brief's `Model:` line says which, and the plan shows it, so Tom
+sees the split before approving.
+
 ## Before you start
 
 1. **Writing:** load the writing-with-extreme-clarity skill now, with the Skill tool.
@@ -158,7 +176,7 @@ work until Tom comes back, so this skill runs in two phases.
 This is the time for every question. Be thorough: the run won't ask again.
 
 1. **Read everything first:** the Linear issue, its comments and links, and everything the work
-   touches: the contract, the correspondence with the counterparty, what we spend and use, and the alternatives. Spawn up to 10 read-only Explore agents at once to do it fast. Ask
+   touches: the contract, the correspondence with the counterparty, what we spend and use, and the alternatives. Spawn up to 10 read-only Explore agents on Sonnet at once to do it fast. Ask
    nothing you could find out yourself.
 2. **Find the forks ahead.** List the decisions the work is likely to need: which terms matter most, what we can give, which asks come first, where a red might be bearable. Write
    your recommended answer for each.
@@ -307,6 +325,7 @@ Output: the kind (from the table), the skills to follow, and where it goes (a Cl
   titled "<title>", a note on the task, a Gmail draft to <person's role>).
 Acceptance: the checks that say it is finished.
 Out of scope: what a reasonable specialist might do here that they must not.
+Model: opus or sonnet, and why in a few words.
 ```
 
 ```sh
@@ -336,7 +355,8 @@ For each task `tg ready` lists, while fewer than 15 agents are running (or Tom's
 
 1. `tg set <ID> --state in_progress --owner specialist-<ID>`, and
    `tg note <ID> "pace: dispatched" --by orchestrator`
-2. Spawn the specialist with the Agent tool, description `specialist <ID>`, and the specialist
+2. Spawn the specialist with the Agent tool, `model` from the brief's `Model:` line,
+   description `specialist <ID>`, and the specialist
    prompt. No worktree: specialists write documents, not code. Keep the agent ID: the fix loop
    messages the same specialist.
 
@@ -370,7 +390,7 @@ Every output is reviewed by a reviewer, never its author. The reviewer reads it 
 counterparty's lawyer would, then checks it against the bar. Findings become a fix task, so the
 graph records each round.
 
-1. Spawn a reviewer with the reviewer prompt and the task. Keep its agent ID.
+1. Spawn a reviewer on Opus with the reviewer prompt and the task. Keep its agent ID.
 2. **No blocking findings:** `tg set <ID> --state done`, note any nits,
    `tg note <ID> "pace: done" --by orchestrator`, and dispatch what `tg ready` now lists. If
    the output is for Tom, go to step 6.

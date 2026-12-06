@@ -82,6 +82,24 @@ Speed is a goal alongside quality, not a trade against it. Measure it: [Pace](#p
   brief.
 - Settle a blocker at once with a [durable decision](#durable-decisions), the moment it appears.
 
+## Choose a model for each agent
+
+The orchestrator runs on Fable: planning, deciding and reviewing the whole need its judgement.
+Each agent it starts runs on Opus or Sonnet, chosen per task. Set `model` on every Agent call,
+always: an agent started without one copies the orchestrator's model, so every agent would
+run on Fable.
+
+1. **Opus, the default:** any task that needs judgement. Research that weighs sources, a decision table, a spec, a review of someone else's document. Every reviewer and every
+   fix task runs on Opus.
+2. **Sonnet, for a simple task:** a clear brief, little judgement, and cheap to redo if it comes
+   back wrong. Gathering what Slack, Notion or Linear already say on a topic, pulling numbers from a named query, a chaser draft, formatting a finished document for Notion. The read-only Explore agents in the understanding phase run on
+   Sonnet too.
+3. **When in doubt, Opus.** A Sonnet task that fails its review gets its fix task on Opus.
+4. **Fable only for the orchestrator,** unless Tom asks for it on a task.
+
+Choose at planning: each brief's `Model:` line says which, and the plan shows it, so Tom
+sees the split before approving.
+
 ## Before you start
 
 - **Writing:** load the writing-with-extreme-clarity skill now, with the Skill tool.
@@ -116,7 +134,7 @@ work until Tom comes back, so this skill runs in two phases.
 This is the time for every question. Be thorough: the run won't ask again.
 
 1. **Read everything first:** the Linear issue, its comments and links, and everything the work
-   touches: the documents, Slack threads, Notion pages and numbers it rests on. Spawn up to 10 read-only Explore agents at once to do it fast. Ask
+   touches: the documents, Slack threads, Notion pages and numbers it rests on. Spawn up to 10 read-only Explore agents on Sonnet at once to do it fast. Ask
    nothing you could find out yourself.
 2. **Find the forks ahead.** List the decisions the work is likely to need: the questions each document will raise, the options a decision will weigh, which numbers to trust. Write
    your recommended answer for each.
@@ -255,6 +273,7 @@ Output: the kind (from the table), the skill to follow, and where it goes (a Cla
   "<title>", a note on the task, a Slack draft to <channel>).
 Acceptance: the checks that say it is finished.
 Out of scope: what a reasonable analyst might do here that they must not.
+Model: opus or sonnet, and why in a few words.
 ```
 
 ```sh
@@ -278,7 +297,8 @@ For each task `tg ready` lists, while fewer than 15 agents are running (or Tom's
 
 1. `tg set <ID> --state in_progress --owner analyst-<ID>`, and
    `tg note <ID> "pace: dispatched" --by orchestrator`
-2. Spawn the analyst with the Agent tool, description `analyst <ID>`, and the analyst prompt.
+2. Spawn the analyst with the Agent tool, `model` from the brief's `Model:` line,
+   description `analyst <ID>`, and the analyst prompt.
    No worktree: analysts write documents, not code. Keep the agent ID: the fix loop messages
    the same analyst.
 
@@ -310,7 +330,7 @@ When an analyst reports:
 Every document is reviewed by a reviewer, never its author. Findings become a fix task, so the
 graph records each round.
 
-1. Spawn a reviewer with the reviewer prompt and the task. Keep its agent ID.
+1. Spawn a reviewer on Opus with the reviewer prompt and the task. Keep its agent ID.
 2. **No blocking findings:** `tg set <ID> --state done`, note any nits,
    `tg note <ID> "pace: done" --by orchestrator`, and dispatch what
    `tg ready` now lists. If the document is a deliverable for Tom, go to step 6.

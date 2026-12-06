@@ -45,6 +45,24 @@ it: [Pace](#pace) says how.
 The quality bar does not move: the required checks pass before every commit, and every commit
 is reviewed before it merges.
 
+## Choose a model for each agent
+
+The orchestrator runs on Fable: planning, deciding and reviewing the whole need its judgement.
+Each agent it starts runs on Opus or Sonnet, chosen per task. Set `model` on every Agent call,
+always: an agent started without one copies the orchestrator's model, so every agent would
+run on Fable.
+
+1. **Opus, the default:** any task that needs judgement. Building a feature, changing a data model, fixing a subtle bug, anything across modules. Every reviewer and every
+   fix task runs on Opus.
+2. **Sonnet, for a simple task:** a clear brief, little judgement, and cheap to redo if it comes
+   back wrong. A change that follows an existing pattern exactly, a rename, a config or copy change, applying approved copybook wording, adding a test the brief spells out. The read-only Explore agents in the understanding phase run on
+   Sonnet too.
+3. **When in doubt, Opus.** A Sonnet task that fails its review gets its fix task on Opus.
+4. **Fable only for the orchestrator,** unless the user asks for it on a task.
+
+Choose at planning: each brief's `Model:` line says which, and the plan shows it, so the user
+sees the split before approving.
+
 ## Before you start
 
 - **tg:** find the binary with `command -v tg || ls ~/.cargo/bin/tg`. If neither is there, stop
@@ -66,7 +84,7 @@ work until the user comes back, so this skill runs in two phases.
 This is the time for every question. Be thorough: the run won't ask again.
 
 1. **Read everything first:** the Linear issue, its comments and links, and everything the work
-   touches: the code, its tests, the docs and the decisions it rests on. Spawn up to 10 read-only Explore agents at once to do it fast. Ask
+   touches: the code, its tests, the docs and the decisions it rests on. Spawn up to 10 read-only Explore agents on Sonnet at once to do it fast. Ask
    nothing you could find out yourself.
 2. **Find the forks ahead.** List the decisions the work is likely to need: design choices, the data model, edge cases, how each criterion is checked. Write
    your recommended answer for each.
@@ -178,6 +196,7 @@ Start from: files, functions, tables or screens, by path.
 Acceptance: the checks that say it is finished, including the tests to add or change and the
   exact command that runs them.
 Out of scope: what a reasonable engineer might do here that they must not.
+Model: opus or sonnet, and why in a few words.
 Rules: every AGENTS.md, REVIEW.md and conventions doc that governs the files it touches, by
   path. Required: subagents in worktrees do not load folder rules on their own.
 ```
@@ -221,7 +240,8 @@ agreed" comment ([Keep Linear up to date](#keep-linear-up-to-date)).
      --by orchestrator`
    - `tg note <ID> "base <sha>" --by orchestrator`, where `<sha>` is the head of its slice's
      branch. The base lives in the graph so a review or a resume can find it.
-   - Spawn the engineer with the Agent tool: `isolation: "worktree"`, description `eng <ID>`,
+   - Spawn the engineer with the Agent tool: `isolation: "worktree"`, `model` from the brief's
+     `Model:` line, description `eng <ID>`,
      and the engineer prompt. Keep the agent ID: the fix loop messages the same engineer.
 
    An agent's worktree branches from the remote's default branch, not from the slice's branch,
@@ -267,7 +287,7 @@ graph records each task as done with its commit, and each fix round as a task of
 Keep this rule: **a task is `done` only once its code is merged, or a fix task holds every task
 waiting on it.** Otherwise `tg ready` hands out work built on code that isn't merged.
 
-1. **Review:** spawn a reviewer, never the engineer, with the reviewer prompt, the task, its
+1. **Review:** spawn a reviewer on Opus, never the engineer, with the reviewer prompt, the task, its
    worktree and the range `<base>..<head>`. Keep its agent ID.
 2. **No blocking findings:**
    1. If the slice's branch has moved past `<base>`, message the engineer to rebase onto it.
