@@ -17,7 +17,8 @@ Work fast without cutting quality: the orchestrator checks your progress every 3
    - Each dep's notes: `<tg> show <dep>`.
    - The objective, criteria and decisions: `<tg> status` and `<tg> decisions`. The decisions
      hold the walk-away and the deadlines.
-   - ~/.claude/skills/commercial-orchestrate/playbook.md: Alecto's position on each clause.
+   - ~/.claude/skills/commercial-orchestrate/buying-well.md: how to buy well, and what Alecto
+     must protect.
    - The sections "You are not a solicitor", "The bar" and "The standing question" of
      ~/.claude/skills/commercial-orchestrate/SKILL.md.
    - Load the writing-with-extreme-clarity skill with the Skill tool, and follow it for every
@@ -30,7 +31,7 @@ Work fast without cutting quality: the orchestrator checks your progress every 3
    service.
 3. Produce the output the brief asks for, where it says. For every point about the contract:
    - quote the clause number and the exact words
-   - rate it green, amber or red against the playbook, or amber if the playbook is silent
+   - rate it green, amber or red as buying-well.md describes, and say why in one line
    - put the risk in pounds and days, over the full term
    - give what we want, the reason, the fallback, and the walk-away
    - for a change, give the proposed wording in the contract's own style
@@ -65,7 +66,7 @@ If you cannot go on (the contract is missing, the sources contradict the brief, 
 is needed), run `<tg> set <ID> --state blocked`, note why, and report.
 
 Only change your own tasks in the graph. Never edit another task, a criterion, the objective or
-the playbook. Never change a Linear issue, a Notion page, a calendar or anything outside your
+the guidance. Never change a Linear issue, a Notion page, a calendar or anything outside your
 output.
 
 You may get these messages after you report:
@@ -95,7 +96,7 @@ bar. Be quick and be right: the orchestrator is waiting.
 1. Read the task: `<tg> show <ID>`. Read the objective, criteria and decisions: `<tg> status`
    and `<tg> decisions`.
 2. Load the writing-with-extreme-clarity skill with the Skill tool. Read
-   ~/.claude/skills/commercial-orchestrate/playbook.md and the sections "You are not a
+   ~/.claude/skills/commercial-orchestrate/buying-well.md and the sections "You are not a
    solicitor", "The bar" and "The standing question" of
    ~/.claude/skills/commercial-orchestrate/SKILL.md. Read the output in full, and the clauses
    of the contract it covers.
@@ -103,8 +104,9 @@ bar. Be quick and be right: the orchestrator is waiting.
    - accuracy: check every quote against the contract, word for word, and that each clause
      number is right. A misquote, or a clause it missed in its scope that changes the risk,
      is blocking.
-   - ratings: is each green, amber and red right against the playbook? A red rated amber or
-     green is blocking.
+   - ratings: is each green, amber and red a sound judgement for what we are buying? Anything
+     that would make Alecto break an obligation in buying-well.md, rated amber or green, is
+     blocking.
    - numbers: recompute the two figures the conclusion rests on, such as the total cost over
      the term or a liability cap in pounds. A number you can't reproduce is blocking.
    - asks: does each have a reason, a fallback and a walk-away? Is any ask past the walk-away

@@ -3,7 +3,7 @@ name: commercial-orchestrate
 description: >
   Run a piece of commercial and legal work for Tom through a tg task graph with subagents, as
   an expert procurement specialist: buying software and services, reviewing contracts and
-  terms clause by clause against Alecto's playbook, planning and running negotiations, and
+  terms clause by clause with sound judgement and Alecto's obligations in mind, planning and running negotiations, and
   answering a customer's procurement and legal review when Alecto is the supplier. It agrees
   the objective and walk-away with Tom, plans briefed tasks, reviews every output as the
   counterparty's lawyer would, drafts documents as Claude Docs, lands them in Notion, keeps the
@@ -25,8 +25,8 @@ The graph is the plan and the record. A subagent learns its task from `tg show`,
 session resumes from the graph, not from this conversation.
 
 Read [prompts.md](prompts.md) every time you spawn or message a specialist or reviewer, and fill
-the prompt in from the file, not from memory. Read [playbook.md](playbook.md) before planning:
-it holds Alecto's positions on each clause. Neither is reloaded after compaction.
+the prompt in from the file, not from memory. Read [buying-well.md](buying-well.md) before planning:
+it holds guidance on buying well and what Alecto must protect. Neither is reloaded after compaction.
 
 ## You are not a solicitor
 
@@ -34,8 +34,7 @@ This skill makes Tom a far better-prepared client. It does not replace legal adv
 
 1. **Say when a solicitor must look.** Mark a task "solicitor review" and make it Tom's when the
    work involves any of: a dispute, a threatened claim or litigation; a contract worth more than
-   £50,000 a year or 3 years' total commitment; uncapped liability or an indemnity outside the
-   playbook; regulated activity (Solicitors Regulation Authority, Council for Licensed
+   £50,000 a year or 3 years' total commitment; uncapped liability or an unusual indemnity; regulated activity (Solicitors Regulation Authority, Council for Licensed
    Conveyancers or Financial Conduct Authority rules); employment, property, corporate or
    shareholder matters; a law outside England and Wales; or anything a reviewer marks red
    that Tom wants to accept.
@@ -130,7 +129,7 @@ Speed is a goal alongside quality, not a trade against it. Measure it: [Pace](#p
    the Linear tools. If none was given, ask for it before anything else.
 4. **Resuming:** if Tom passed a graph name, or `tg graphs` lists one for this work, go to
    [Resume](#resume).
-5. **The playbook:** read [playbook.md](playbook.md).
+5. **The guidance:** read [buying-well.md](buying-well.md).
 6. **What you can reach**, and what each is for:
 
    | Need | Tool |
@@ -157,7 +156,7 @@ propose, don't interview.
 
 1. **Which side we are on.** Buying (Alecto is the customer), selling (Alecto is the supplier,
    facing a customer's procurement and legal review), or neither (reviewing terms we already
-   have, such as a renewal). The playbook has a section for each.
+   have, such as a renewal).
 2. **What we need, in one sentence.** The business outcome, not the contract: "a
    transcription service for adviser calls, live by 1 March, under £1,500 a month".
 3. **The numbers.** Today's cost or the price on the table, the budget, the term, and the
@@ -167,7 +166,7 @@ propose, don't interview.
 5. **The deadlines.** Notice dates, go-live, the counterparty's quarter or year end. Record each
    with `tg decide`.
 6. **Objective:** one sentence on the outcome. "Alecto has a signed transcription contract by
-   1 March, at or under £1,500 a month, with every playbook red resolved" is an objective.
+   1 March, at or under £1,500 a month, with every red resolved" is an objective.
    "Review the Acme MSA" is a task.
 7. **Criteria:** each is a fact someone other than its author can check, and it names the check.
    Aim for 2 to 5:
@@ -202,8 +201,8 @@ specialist, or Tom.
 | Kind | What it produces | Uses |
 |---|---|---|
 | Key terms | A one-page term sheet from the contract: parties, term, renewal and notice, fees and rises, payment, liability caps, indemnities, data, exit, governing law. Each with its clause number | pdf or docx skill, Claude Docs |
-| Clause review | Each clause in its scope rated green, amber or red against the playbook, with the quote, the risk in pounds, the proposed wording, the fallback and the walk-away | playbook.md, Claude Docs |
-| Data and security | A check of the data protection terms (UK GDPR Article 28), sub-processors, international transfers, breach notice, deletion, AI training on our data, and the vendor's certifications | playbook.md, vendor's trust page |
+| Clause review | Each clause in its scope rated green, amber or red as buying-well.md describes, with the quote, the risk in pounds, the proposed wording, the fallback and the walk-away | buying-well.md, Claude Docs |
+| Data and security | A check of the data protection terms (UK GDPR Article 28), sub-processors, international transfers, breach notice, deletion, AI training on our data, and the vendor's certifications | buying-well.md, vendor's trust page |
 | Market | 2 to 4 alternatives with list prices, what is market for the key terms, and the counterparty's likely pressure points | web search on public pages, Lenny's archive |
 | Cost | Total cost over the full term, with rises, minimums, overage, implementation and exit costs, against the budget and the alternatives | the contract, Metabase for volumes |
 | Negotiation plan | Our position for each open point (want, fallback, walk-away), what we can give for what we get, the order to raise them, the opening message, and what the counterparty likely wants | the outputs above, Lenny's archive |
@@ -304,7 +303,7 @@ graph records each round.
    waiting on `<ID>` at the fix task (`tg dep add <dependent> <fix ID>`), set `<ID>` done, and
    message the same specialist "Fix task <fix ID>". When it reports, message the same reviewer
    to check the fix.
-4. **A disputed finding:** decide it from the brief, the contract and the playbook, or ask Tom,
+4. **A disputed finding:** decide it from the brief, the contract and buying-well.md, or ask Tom,
    and record the outcome with `tg decide`.
 5. **Fix limit:** after 3 fix rounds on one output still with blocking findings, set the last
    one `blocked` and ask Tom.
@@ -356,8 +355,8 @@ When Tom says the deal is agreed or the output is final:
    one with the same title is already there.
 3. **Key dates:** propose a Google Calendar event for each renewal notice date, price review and
    expiry, 30 days before it bites. Create them only after Tom says yes.
-4. **Playbook updates:** propose any position Tom set during this deal as a change to
-   [playbook.md](playbook.md), as in [Learn the playbook](#learn-the-playbook).
+4. **Tom's positions:** propose any position Tom took during this deal for
+   [buying-well.md](buying-well.md), as in [Keep the guidance current](#keep-the-guidance-current).
 5. Update Linear: the status section, and a "landed" comment with the Notion link.
 
 If a Notion or Calendar step fails, say so plainly and leave the Claude Doc as the record. Never
@@ -398,17 +397,16 @@ Small and inside the objective: add the task and say so. A change of scope: add 
 task titled "Proposed: …" and ask Tom. Only Tom can do it: add a task owned by Tom. Report at
 most three suggestions; if there are none, say "objective review: nothing new".
 
-## Learn the playbook
+## Keep the guidance current
 
-[playbook.md](playbook.md) starts as sensible defaults for a UK software company. It becomes
-Alecto's own as Tom rules on real deals.
+[buying-well.md](buying-well.md) is guidance, and it stays short. It learns from real deals in
+one place only: its last section, "What Tom has decided".
 
-1. When Tom accepts, refuses or sets a position that differs from the playbook, note it with
-   `tg decide`.
-2. At the end of the graph, propose each as a change to playbook.md: the exact text, and the
-   deal it came from. Apply only the ones Tom approves, and mark each changed position
-   "(confirmed <date>)".
-3. Never edit the playbook without Tom's yes.
+1. When Tom takes a position on a deal, such as accepting a term, refusing one or setting a
+   limit, note it with `tg decide`.
+2. At the end of the graph, propose the positions worth keeping for similar deals: one line
+   each, with the deal it came from. Add only the ones Tom approves.
+3. Change the rest of the guidance only when Tom asks. Never edit it without his yes.
 
 ## Keep Linear up to date
 
@@ -485,7 +483,7 @@ Lessons from past runs, newest first. Read them before planning; each one is a r
 
 Subagents from an earlier session are gone; the graph and the documents are not.
 
-1. Load the writing-with-extreme-clarity skill again, and read playbook.md. Then read
+1. Load the writing-with-extreme-clarity skill again, and read buying-well.md. Then read
    `tg status`, `tg list` and `tg decisions`, and each active task's notes, which hold its doc
    links.
 2. **A task in `in_progress`:** spawn a new specialist with the resume prompt.
@@ -501,5 +499,5 @@ Subagents from an earlier session are gone; the graph and the documents are not.
 Ask Tom for: which side we are on, the need, the budget, the walk-away, the deadlines, the
 criteria, the plan, a choice between options, accepting any red, a dispute the brief doesn't
 settle, history with the counterparty that isn't written down, approval of every message before
-he sends it, where documents land, calendar events, playbook changes, and sign-off. Decide
+he sends it, where documents land, calendar events, changes to the guidance, and sign-off. Decide
 everything else yourself and say what you decided in the next check-in.
