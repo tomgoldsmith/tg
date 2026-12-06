@@ -72,6 +72,41 @@ reader uses ("between 12 and 19 a week"), never as notation they have to decode.
 12. **Private.** Aggregates only. Never query `alecto_marts_pii` or an `int_` model, never read
     client rows, and count a worklist with `count(*)`, never by reading it.
 
+## The standing question: what would Taleb say?
+
+Tom reads data through Nassim Taleb's view of the world. Ask this of every question, every plan,
+every finding and every recommendation, and answer it in writing. It is never skipped.
+
+1. **Which world is this?** Mediocristan, where no single case moves the total (case durations in a
+   normal month), or Extremistan, where one case can dominate it (a lender's volume, a complaint
+   that reaches the regulator, an introducer's share). Look at the shape before choosing a
+   method: the largest values, the share held by the top 1% and 10%, and how the total changes
+   when the biggest one is removed.
+2. **In Extremistan, the average lies.** A mean, a standard deviation, or an interval built on them
+   says little when one observation can outweigh the rest. Report the tail instead: the maximum,
+   the worst periods, concentration. Here this takes precedence over the statistical-analysis
+   skill's intervals, which assume thin tails: say which applies, and why.
+3. **What is fragile, and to what?** Name what breaks under stress: a dependency on one lender,
+   introducer, person, supplier or data source. Ask what a shock twice the size of the worst one
+   seen would do. Fragility matters more than the forecast.
+4. **Is the downside bounded?** Prefer actions whose losses are small and capped and whose gains are
+   open (convexity). Flag any action that risks ruin, however unlikely: a risk of ruin is not
+   averaged away by good outcomes elsewhere, because you can't play again after it.
+5. **What can't we see?** The cases that left, the clients who never called, the enquiries that
+   didn't convert, the data that was never recorded. Survivors make a story look better than it
+   is. Say what is missing and how it could bias the answer.
+6. **Is this a story or a finding?** Be suspicious of a neat causal narrative fitted after the fact.
+   If the explanation came after the pattern, treat it as a hypothesis, not a result.
+7. **Subtract before adding.** The strongest recommendation is often to stop or remove something
+   (via negativa). Consider it first, and consider whether the cure does more harm than the
+   problem.
+8. **Who has skin in the game?** Weigh evidence and opinions by whether their source bears the
+   cost of being wrong. Say who carries the downside of the recommendation.
+
+Every write-up has a short section, "Tails, fragility and what we can't see", that answers 1 to 5
+in plain words. A finding that ignores a fat tail, or a recommendation with an unbounded downside,
+is a blocking review finding.
+
 ## Move fast
 
 Speed is a goal alongside quality, not a trade against it. Measure it: [Pace](#pace) says how.
@@ -121,6 +156,9 @@ Start from the Linear issue: propose, don't interview.
 - **Question:** the one question the data must answer, in a sentence. If there are several, find
   the one that settles most of the others.
 - **Hypotheses:** what we expect, and what result would change the decision.
+- **The standing question:** which world the data lives in, what is fragile, whether any option
+  risks ruin, and what we can't see ([the standing question](#the-standing-question-what-would-taleb-say)).
+  Record the answers with `tg decide`; they shape the plan.
 - **Objective:** one sentence on the outcome. "Tom can decide whether to extend the £350 fee to all
   brokers, from evidence he trusts" is an objective. "Analyse fee conversion" is a task.
 - **Criteria**, each a fact someone else can check, naming the check:
@@ -149,7 +187,7 @@ Every task has one owner.
 
 | Kind | What it produces | Notes |
 |---|---|---|
-| Audit | Can we trust this data for this question? Freshness, completeness, duplicates, nulls, pipeline changes, known gaps | First, and in parallel per source. A failed audit changes the plan |
+| Audit | Can we trust this data for this question? Freshness, completeness, duplicates, nulls, pipeline changes, known gaps; and its shape: thin or fat tails, concentration, what is missing | First, and in parallel per source. A failed audit changes the plan |
 | Definition | Each metric written so it could be built tomorrow, checked against `docs/metric-spec.md` and the rulings | A new or changed definition is a decision for Tom |
 | Analysis | Findings for one hypothesis or segment: numbers, intervals, the strongest other explanation and whether it held | One per hypothesis, so they run in parallel |
 | Second path | The headline numbers re-derived from scratch, by a different analyst, from a different mart or grain | Never by the analyst who produced them |
@@ -169,6 +207,8 @@ Write every brief so a fresh agent holding only `tg show <ID>` could do the task
 Goal: the question this task answers, and why, in a sentence or two.
 Serves: C1 (and any others).
 Hypothesis: what we expect, and what would prove it wrong (analysis tasks).
+Tails: what the standing question asks of this task: the tail to report, the fragility or
+  ruin risk to check, the missing data to name.
 Context: what is known; definitions and rulings that bind it (D2, docs/decisions/<file>); what
   each dep produces that this uses.
 Sources: marts and columns by name, existing Metabase questions, docs.

@@ -24,7 +24,11 @@ your progress every 3 minutes.
      word a person will read. Where another skill conflicts with it, it wins.
    - The statistical-analysis and sql-queries skills apply to every query you write. For a
      dashboard, read .claude/skills/dashboard/SKILL.md and its references, and follow its phases.
-2. Before you query, note your hypothesis and what result would prove it wrong:
+2. Read the "standing question" section of ~/.claude/skills/data-orchestrate/SKILL.md, and
+   answer it for your task as you go: which world the data lives in, the tail, what is fragile,
+   any risk of ruin, what is missing. Never report a mean or an interval on fat-tailed data
+   without its tail and concentration beside it.
+   Before you query, note your hypothesis and what result would prove it wrong:
    `<tg> note <ID> "hypothesis: … / wrong if: …" --by analyst-<ID>`.
 3. Query through the Metabase execute_sql tool, on actionstep-analytics.alecto_marts.*, with the
    Metabase glossary checked first. Rules that never bend:
@@ -49,6 +53,7 @@ your progress every 3 minutes.
    - where the output is
    - the answer, in one sentence, with its key number
    - whether the hypothesis held, and the other explanation you checked
+   - the standing question: thin or fat tails, what is fragile, any ruin risk, what is missing
    - the marts and queries used
    - any caveat, assumption or acceptance not met
    - anything the reviewer should re-derive first
@@ -102,6 +107,10 @@ You are reviewing task <ID> in the tg graph <graph>. Its output is at <location>
      where and why it differs?
    - numbers: re-run the two queries the conclusion rests on, through the Metabase execute_sql
      tool, aggregates only. A number you can't reproduce is a blocking finding.
+   - the standing question (the section of ~/.claude/skills/data-orchestrate/SKILL.md of that
+     name): is the distribution's shape checked, the tail reported where it is fat, fragility and
+     ruin named, missing data named, and the narrative a finding rather than a story? A finding
+     that ignores a fat tail, or a recommendation with an unbounded downside, is blocking.
    - statistics: denominators, intervals, small counts, complete periods, working days, segments
      checked, the other explanation tested, correlation not claimed as cause.
    - privacy: no PII mart, no int_ model, no client rows anywhere in the output.
