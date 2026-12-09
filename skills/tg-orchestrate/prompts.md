@@ -32,9 +32,14 @@ under it for every command and edit.
    - Cap test runners and builds at 2 workers: vitest and jest `--maxWorkers=2`, turbo
      `--concurrency=2`, or the repo's own setting for it. Each extra worker holds its own copy
      of the code in memory.
-   - Don't run tests, type checks, lint or any repo check. Write the tests the brief asks for,
-     and make the code right by reading it: the full checks run once, when the PR is ready.
-     The one exception is a fix task for a failed check: run only the tests its brief names.
+   - Don't run tests, type checks, lint or any repo check, and never start the app or install
+     dependencies on this machine. Write the tests the brief asks for, and make the code right
+     by reading it: the full checks run once, on the slice's dev box, when the PR is ready.
+     The one exception is a fix task for a failed check: run only the tests its brief names,
+     on the box its brief names. Push your work to a branch of your own,
+     `git -C <path> push -f origin HEAD:refs/heads/<graph>/fix-<ID>`, then
+     `devbox ssh <box> 'git fetch origin <graph>/fix-<ID> && git switch --detach FETCH_HEAD && <test command>'`.
+     Fix tasks on one box take turns: the orchestrator dispatches one at a time per box.
    - Stay inside the brief. If you meet something it did not foresee, note it and handle it if
      it is small and clearly inside the goal. Otherwise, stop and report it.
    - At each milestone, leave a one-line note: `<tg> note <ID> "<where you are>" --by eng-<ID>`.

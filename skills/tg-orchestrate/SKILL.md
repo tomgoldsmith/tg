@@ -25,20 +25,21 @@ feedback is handled by the workflow [pr-pass.js](pr-pass.js), in this skill's di
 Speed is a goal alongside quality, not a trade against it. Push it on every step, and measure
 it: [Pace](#pace) says how.
 
-- **Run wide, within the machine's memory.** Up to 15 agents at once (engineers and reviewers
-  together), or the user's limit. Three at a time is too cautious: if work is ready, a slot is
-  free and there is memory for it, it runs now. Hold back only when tasks would edit the same
-  code, or [the machine](#keep-the-machine-lean) has no room. Memory, not the agent limit, is
-  usually what caps code work: on 2026-12-06, five engineers building a large TypeScript repo
-  on a 15 GB laptop ran it out of memory, and the system killed the whole session.
+- **Run wide.** Up to 15 agents at once (engineers and reviewers together), or the user's
+  limit. Three at a time is too cautious: if work is ready and a slot is free, it runs now.
+  Hold back only when tasks would edit the same code, or [the machine](#keep-the-machine-lean)
+  has no room. Builds, tests and the running app live on [dev boxes](#dev-boxes), not the
+  laptop, so the laptop holds only agents editing files. That is what lets a run go wide: on
+  2026-12-06, five engineers building a large TypeScript repo on a 15 GB laptop ran it out of
+  memory, and the system killed the whole session.
 - **Plan wide.** A graph that is a long chain can't run in parallel. Add a dependency only where
   a task needs another's output, and split along file and module boundaries so tasks don't
   collide.
 - Dispatch a task the moment it is ready; never wait to batch. Review a commit the moment it
   lands, while the other engineers keep working.
 - **Test once per PR, not per change.** Engineers write the tests the brief asks for, but don't
-  run tests or repo checks while they build or before they commit. The full checks run once, in
-  the slice's worktree, just before its PR is pushed ([step 6](#6-open-and-babysit-the-prs)).
+  run tests or repo checks while they build or before they commit. The full checks run once, on
+  the slice's dev box, just before its PR is opened ([step 6](#6-open-and-babysit-the-prs)).
   A failure there becomes a fix task, whose engineer runs only the failing tests.
 - Read what the task needs and no more. Build what the brief asks and no more.
 - Keep prompts, messages and reports short. Git holds the diff; the graph holds the brief.
@@ -73,6 +74,10 @@ sees the split before approving.
   way in every prompt, so no shell depends on `PATH` or `TG_GRAPH`.
 - **The repo:** read its `AGENTS.md` or `CLAUDE.md`, and the `AGENTS.md` and `REVIEW.md` in each
   folder the work touches. Their rules go into the briefs and the review.
+- **devbox:** for work in an Alecto repo, run `devbox list`. If `devbox` is missing or signed
+  out, follow the `alecto-devbox` skill's setup section, and ask the user to sign in before the
+  plan is approved: sign-ins open a browser, which you can't answer mid-run. A repo devbox
+  can't run (not `alecto-legal/alecto`) uses local worktrees for its checks, as before.
 - **Resuming:** if the user passed a graph name, or `tg graphs` lists one for this work, go to
   [Resume](#resume).
 
@@ -216,8 +221,11 @@ repo's rules want shipped apart, such as a migration and the code that relies on
 whose tasks depend on another slice's stacks on it. Record each slice:
 
 ```sh
-tg decide "PR slice <n> <name>: <one line on the change>; branch <graph>/<name>; stacks on <slice or default branch>" --by orchestrator --task <ID> --task <ID>
+tg decide "PR slice <n> <name>: <one line on the change>; branch <graph>/<name>; box <graph>-<name>; stacks on <slice or default branch>" --by orchestrator --task <ID> --task <ID>
 ```
+
+Box names are up to 41 lowercase letters, digits and hyphens: choose the graph name and slice
+names so `<graph>-<name>` fits.
 
 Check the plan's width: how many tasks can run at once at the start, and how long the longest
 chain of dependencies is. If fewer than 5 can start together, look again for a split or a
@@ -236,7 +244,9 @@ agreed" comment ([Keep Linear up to date](#keep-linear-up-to-date)).
    `git worktree add ../<repo>-<graph>-<name> -b <graph>/<name> <start>`, where `<start>` is the
    default branch, or the branch of the slice it stacks on. Tasks merge into their slice's
    branch.
-2. **For each task `tg ready` lists**, while fewer than 15 agents are running (or the user's
+2. **Slice boxes:** at the same moment, start the slice's [dev box](#dev-boxes) in the
+   background, so it is booted long before the PR needs it.
+3. **For each task `tg ready` lists**, while fewer than 15 agents are running (or the user's
    limit) and `python3 <this skill's directory>/tidy.py room` says there is room (exit 0):
    - `tg set <ID> --state in_progress --owner eng-<ID>`, and `tg note <ID> "pace: dispatched"
      --by orchestrator`
@@ -248,7 +258,40 @@ agreed" comment ([Keep Linear up to date](#keep-linear-up-to-date)).
 
    An agent's worktree branches from the remote's default branch, not from the slice's branch,
    which is why the engineer prompt starts by resetting it to `<base>`.
-3. Start the check-in timer if it is not running.
+4. Start the check-in timer if it is not running.
+
+## Dev boxes
+
+Each PR slice gets one dev box, a Compute Engine VM with the whole stack, from the
+`alecto-devbox` skill. The laptop edits; the box builds, tests and runs the app. Engineers
+never build or run the app locally.
+
+| What | Where |
+|---|---|
+| The graph, the orchestrator, engineers and reviewers | the laptop |
+| Editing and committing a task | the task's local worktree |
+| The PR's full checks, a fix task's failing tests, criteria checks against the running app | the slice's box |
+
+1. **Create** it when the slice's first task is dispatched, with Bash `run_in_background`:
+   `devbox create --name <graph>-<name> --description "<graph>: <slice's one line>"`. Add
+   `--size large` if this repo's checks have run short of memory or time on a default box.
+2. **Bring it to the slice's branch** whenever the box needs the latest code: push the slice
+   branch (`git -C <slice worktree> push -u origin <graph>/<name>`, with `--force-with-lease`
+   after a rebase), then
+   `devbox ssh <box> 'git fetch origin && git switch -C <graph>/<name> origin/<graph>/<name> && devbox-refresh'`.
+   Pushing the branch opens no PR; that waits for the checks to pass.
+3. **Run commands** with `devbox ssh <box> '<command>'`. It starts in the checkout and wakes a
+   sleeping box. Before checking the app, run `devbox status <box> --wait`.
+4. **Check the app** at `https://app.<box>.boxes.alecto.tech` (API at `api.`, mail at `mail.`).
+   Evidence for a criterion, and screenshots for a PR, come from here, as the `alecto-devbox`
+   skill's "Test the UI" section says.
+5. **Delete** it once its PR is merged or closed: run `devbox delete <box> --dry-run`, and if it
+   finds no work GitHub lacks, `devbox delete <box>`. If it does find some, keep the box and list
+   it in the next check-in. Never touch a box the graph didn't create.
+6. **On a box failure** (it won't create, or `devbox status` shows a ✗ that a `devbox stop` and
+   `devbox start` don't clear), record a [durable decision](#durable-decisions) to run that
+   slice's checks in its local worktree instead, and only if `tidy.py room --need 4` says there
+   is room.
 
 ## 4. Check in every 3 minutes
 
@@ -324,14 +367,15 @@ to the default branch, and never force-push without `--force-with-lease`.
 
 **Opening a slice's PR**, once all its tasks are done:
 
-1. In the slice's worktree, run the full checks the repo requires before a push, once: this is
-   the first time the slice's tests run. If they fail, add one fix task per failing area to
-   the slice, with the failing test names and output in its brief, dispatch them, and come back
-   when they are merged. Then run the checks once more.
-2. `git -C <slice worktree> push -u origin <graph>/<name>`, then `gh pr create` with the base
-   it stacks on: the default branch, or the lower slice's branch. Write the title and body from
-   the slice's tasks and their briefs, following the repo's PR conventions; for a stacked PR,
-   say which PR it stacks on.
+1. Bring the slice's box to its branch, then run the full checks the repo requires before a
+   push, once, on the box ([Dev boxes](#dev-boxes)): this is the first time the slice's tests
+   run. If they fail, add one fix task per failing area to the slice, with the failing test
+   names and output in its brief and the box's name, and dispatch them one at a time, since
+   they run their tests on the same box. Come back when they are merged. Then bring the box to the branch and run the checks once more.
+2. `gh pr create` with the base it stacks on: the default branch, or the lower slice's branch.
+   Write the title and body from the slice's tasks and their briefs, following the repo's PR
+   conventions; for a stacked PR, say which PR it stacks on. Give the box's app URL so a
+   reviewer can try the change.
 3. `tg set <ID> --pr <n>` for each task in the slice.
 4. Update Linear, if the work has an issue: the PR in the status section, and a "landed"
    comment.
@@ -369,11 +413,13 @@ there is an item for the next pass.
 **When a PR merges**, note it on the slice's tasks. Retarget each PR stacked on it to the
 default branch (`gh pr edit <n> --base <default branch>`), rebase its branch onto the default
 branch, and push. Stop polling a PR once it is merged or closed. Once merged or closed,
-`tidy.py stop` its slice worktree and remove it with `git worktree remove`.
+`tidy.py stop` its slice worktree, remove it with `git worktree remove`, and delete its box as
+[Dev boxes](#dev-boxes) says. While a PR is open, bring its box to the branch after each push,
+so the URL in the PR shows what is in it.
 
 ## 7. Meet the criteria
 
-After each merge, check which criteria can now be checked. Run the check the criterion names, or have a subagent run it, and note the evidence on the graph. When every criterion is ready, run the [decision review](#decision-review), then show the user all the evidence at once and ask them to sign the criteria off. Only the user signs criteria off: record it only after they say yes.
+After each merge, check which criteria can now be checked. Run the check the criterion names, or have a subagent run it, on the slice's box, and note the evidence on the graph. When every criterion is ready, run the [decision review](#decision-review), then show the user all the evidence at once and ask them to sign the criteria off. Only the user signs criteria off: record it only after they say yes.
 
 ```sh
 tg criterion met C<n> --by <user> --evidence "<what showed it>"
@@ -472,10 +518,10 @@ python3 <this skill's directory>/tidy.py room [--need <GB>]   # exit 0: room for
 python3 <this skill's directory>/tidy.py stop <worktree>...   # end what is still running there
 ```
 
-1. **Before each dispatch,** run `tidy.py room`. It wants the engineer's estimate plus a 3 GB
-   reserve free, and memory pressure under 10%. The estimate defaults to 2 GB, right for a
-   large JavaScript or TypeScript repo; pass `--need 1` for a small one. Reviewers need little
-   memory and don't need the check.
+1. **Before each dispatch,** run `tidy.py room --need 1`. It wants the engineer's estimate plus
+   a 3 GB reserve free, and memory pressure under 10%. With builds and tests on dev boxes, an
+   engineer only edits, so 1 GB covers it; use the 2 GB default only for a slice that has fallen
+   back to local checks. Reviewers need little memory and don't need the check.
 2. **On every check-in tick,** read the same line. When there is no room:
    1. Dispatch nothing new until there is.
    2. Free memory first: `tidy.py stop` every worktree whose task is done or in review, so no
@@ -486,7 +532,8 @@ python3 <this skill's directory>/tidy.py stop <worktree>...   # end what is stil
    worktree. Remove the worktree once its branch is merged: it is disk, and its tooling
    caches can be large.
 4. **When the graph is done,** `tidy.py stop` every worktree the graph made, remove those whose
-   branches are merged, and list any left with the reason.
+   branches are merged, delete the boxes whose PRs are merged or closed, and list any worktree
+   or box left with the reason.
 5. **Learn the estimate.** If memory ran short at a count of engineers, record that count for
    this repo and machine in [Pace lessons](#pace-lessons), so the next plan sizes to it.
 
@@ -527,6 +574,9 @@ Never edit the skill without the user's yes.
 
 Lessons from past runs, newest first. Read them before planning; each one is a rule.
 
+- 2026-12-09: Builds, tests and the running app go on one dev box per PR slice, not the
+  laptop. This removes the memory limit of about 4 engineers that local checks set.
+
 - 2026-12-06: Tests and repo checks run once per PR, before it is pushed, not after each change.
   Running them per commit cost time and memory and the user didn't want them.
 - 2026-12-06: In the alecto repo on the 15 GB laptop, 5 engineers building and testing at once
@@ -540,7 +590,8 @@ Lessons from past runs, newest first. Read them before planning; each one is a r
 Subagents from an earlier session are gone; the graph and the worktrees are not.
 
 1. Read `tg status`, `tg list` and `tg decisions` for the slices, and find their worktrees
-   with `git worktree list`. Each task's `pr` field names its open PR.
+   with `git worktree list` and their boxes with `devbox list`. Each task's `pr` field names
+   its open PR. A box that has slept wakes on the next `devbox ssh`.
 2. **A task in `in_progress`:** spawn a new engineer without isolation, since a new worktree
    would start from scratch, using the resume prompt with the worktree and branch from
    `tg show <ID>`.
